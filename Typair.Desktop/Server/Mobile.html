@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>Typair · 发送文字</title>
+  <script>
+    const url = new URL(location.href);
+    const pairCode = url.searchParams.get('pair');
+    if (pairCode !== null) {
+      url.searchParams.delete('pair');
+      history.replaceState(null, '', url);
+    }
+  </script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #f3f6fa; --ink: #14273c; --card: #fff; --line: #cbd6e0;
+      --muted: #496176; --accent: #08685e; --warn: #ad4216;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #101921; --ink: #eef5fb; --card: #192731; --line: #405466;
+        --muted: #afc5d4; --accent: #69dfc8; --warn: #ffac7b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: var(--paper); color: var(--ink); }
+    main {
+      position: fixed; inset: 0 0 auto; height: 100vh; height: 100dvh;
+      display: grid; grid-template-rows: auto auto minmax(0, 1fr);
+      padding: max(.625rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right))
+               max(.625rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left));
+    }
+    main > * { width: 100%; max-width: 42rem; margin: 0 auto; min-width: 0; }
+    header { display: flex; align-items: center; gap: .5rem; }
+    #connection { flex: 1; color: var(--accent); font-size: .9rem; overflow-wrap: anywhere; }
+    #connection::before {
+      content: ''; display: inline-block; width: .55rem; height: .55rem;
+      margin-right: .4rem; border-radius: 50%; background: currentColor;
+    }
+    #connection[data-warning] { color: var(--warn); }
+    button {
+      min-height: 46px; padding: .5rem .875rem; border: 1px solid var(--line);
+      border-radius: .8rem; background: var(--card); color: inherit; font: inherit; font-weight: 600;
+    }
+    #send { min-width: 6rem; border-color: transparent; background: var(--accent); color: var(--paper); }
+    button:disabled { opacity: .55; }
+    #result { padding: .5rem .125rem; font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
+    textarea {
+      min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; resize: none;
+      border: 1px solid var(--line); border-radius: 1rem; padding: .875rem;
+      font: inherit; font-size: 18px; line-height: 1.65;
+      background: var(--card); color: inherit; outline-color: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span id="connection" role="status">正在连接…</span>
+      <button id="clear" type="button" disabled>清空</button>
+      <button id="send" type="button" disabled>发送</button>
+    </header>
+    <p id="result" role="status">请先将电脑光标放在粘贴位置</p>
+    <textarea id="text" aria-label="发送到电脑的文字" placeholder="在这里打字或用输入法语音输入…"></textarea>
+  </main>
+  <script>
+    const viewport = window.visualViewport;
+    if (viewport) {
+      const main = document.querySelector('main');
+      function fitViewport() {
+        main.style.top = viewport.offsetTop + 'px';
+        main.style.left = viewport.offsetLeft + 'px';
+        main.style.width = viewport.width + 'px';
+        main.style.height = viewport.height + 'px';
+      }
+      viewport.addEventListener('resize', fitViewport);
+      viewport.addEventListener('scroll', fitViewport);
+      fitViewport();
+    }
+
+    const connection = document.getElementById('connection');
+    const clear = document.getElementById('clear');
+    const text = document.getElementById('text');
+    const send = document.getElementById('send');
+    const result = document.getElementById('result');
+    let token;
+    let messageId;
+    let sending = false;
+
+    function updateButtons() {
+      const empty = text.value.length === 0;
+      clear.disabled = empty;
+      send.disabled = empty || !token || sending;
+    }
+
+    function clearDraft() {
+      text.value = '';
+      messageId = null;
+      updateButtons();
+    }
+
+    function showConnection(message, warning = false) {
+      connection.textContent = message;
+      connection.toggleAttribute('data-warning', warning);
+    }
+
+    async function request(path, body, credential = token) {
+      const headers = {};
+      if (credential) headers.Authorization = 'Bearer ' + credential;
+      const options = { method: 'GET', headers };
+      if (body != null) {
+        options.method = 'POST';
+        headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(body);
+      }
+      const response = await fetch(path, options);
+      if (response.status === 401) {
+        token = null;
+        updateButtons();
+        showConnection('请重新扫码配对', true);
+        localStorage.removeItem('deviceToken');
+        throw new Error('授权已失效，请重新扫码');
+      }
+      if (response.status === 423) showConnection('电脑已暂停接收', true);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || '请求失败，请重试');
+      return data;
+    }
+
+    async function connect() {
+      try {
+        let credential;
+        if (pairCode !== null) {
+          const deviceName = navigator.userAgentData?.platform || navigator.platform || '手机浏览器';
+          const device = await request('/api/pair', { pairCode, deviceName });
+          credential = device.deviceToken;
+          localStorage.setItem('deviceToken', credential);
+        } else {
+          credential = localStorage.getItem('deviceToken');
+        }
+        if (!credential) {
+          showConnection('请扫描电脑上的配对码', true);
+          return;
+        }
+        const { paused } = await request('/api/status', null, credential);
+        token = credential;
+        showConnection(paused ? '电脑已暂停接收' : '已连接', paused);
+      } catch (error) {
+        if (!connection.hasAttribute('data-warning')) showConnection('未连接', true);
+        result.textContent = error.message;
+      } finally {
+        updateButtons();
+      }
+    }
+
+    text.addEventListener('input', () => {
+      messageId = null;
+      updateButtons();
+    });
+    clear.addEventListener('click', clearDraft);
+    send.addEventListener('click', async () => {
+      if (send.disabled) return;
+      sending = true;
+      updateButtons();
+      send.textContent = '发送中…';
+      const draft = text.value;
+      try {
+        // Reuse the same id after a lost response unless the user edits the draft.
+        messageId ??= Array.from(crypto.getRandomValues(new Uint8Array(16)),
+          byte => byte.toString(16).padStart(2, '0')).join('');
+        const data = await request('/api/paste', { id: messageId, text: draft });
+        showConnection('已连接');
+        result.textContent = data.message;
+        if ((data.status === 'pasted' || data.status === 'copied_only') && messageId && text.value === draft) {
+          text.value = '';
+        }
+        messageId = null;
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        sending = false;
+        send.textContent = '发送';
+        updateButtons();
+      }
+    });
+    connect();
+  </script>
+</body>
+</html>

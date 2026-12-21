@@ -4,6 +4,7 @@
     <!--If you are willing to use platform-specific APIs, use conditional compilation.
     See https://docs.avaloniaui.net/docs/guides/platforms/platform-specific-code/dotnet for more details.-->
     <TargetFramework>net11.0</TargetFramework>
+    <PublishTrimmed>false</PublishTrimmed>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
@@ -13,6 +14,8 @@
 
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <EmbeddedResource Include="Server/Mobile.html" LogicalName="Typair.Mobile.html" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,216 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Time.Testing;
+using Typair.Desktop.Server;
+using Typair.Services;
+
+namespace Typair.Tests;
+
+public sealed class TypairServerTests : IAsyncLifetime
+{
+    private sealed class Bridge : IPlatformBridge
+    {
+        public List<string> Writes { get; } = [];
+        public int Triggers { get; private set; }
+        public bool CanWrite { get; set; } = true;
+        public bool CanPaste { get; set; } = true;
+
+        public ValueTask<bool> TryWriteClipboardAsync(string normalizedText)
+        {
+            Writes.Add(normalizedText);
+            return ValueTask.FromResult(CanWrite);
+        }
+
+        public ValueTask<bool> TryTriggerPasteAsync()
+        {
+            Triggers++;
+            return ValueTask.FromResult(CanPaste);
+        }
+    }
+
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
+    private readonly FakeTimeProvider _clock = new();
+    private readonly Bridge _bridge = new();
+    private readonly HttpClient _client = new(new HttpClientHandler { UseProxy = false });
+    private readonly PairingCodeService _codes;
+    private readonly DeviceStore _devices;
+    private readonly PasteService _paste;
+    private readonly TypairServer _server;
+    private readonly WebApplication _app;
+
+    public TypairServerTests()
+    {
+        _codes = new PairingCodeService(_clock);
+        _devices = new DeviceStore(_clock, Path.Combine(_directory.FullName, "devices.json"));
+        _paste = new PasteService(_bridge, _clock, _ => Task.CompletedTask);
+        _server = new TypairServer(_codes, _devices, _paste);
+        _app = _server.Build(port: 0, address: IPAddress.Loopback);
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _app.StartAsync();
+        _client.BaseAddress = new Uri(Assert.Single(_app.Urls));
+        Assert.Equal("127.0.0.1", _client.BaseAddress.Host);
+        Assert.NotEqual(0, _client.BaseAddress.Port);
+    }
+
+    public async Task DisposeAsync()
+    {
+        _client.Dispose();
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        _paste.Dispose();
+        _directory.Delete(recursive: true);
+    }
+
+    private async Task<JsonElement> SendAsync(string path, HttpStatusCode expected, string? authorization = null,
+        HttpContent? content = null)
+    {
+        using var request = new HttpRequestMessage(content is null ? HttpMethod.Get : HttpMethod.Post, path) { Content = content };
+        if (authorization is not null)
+            request.Headers.TryAddWithoutValidation("Authorization", authorization);
+        using var response = await _client.SendAsync(request);
+        Assert.Equal(expected, response.StatusCode);
+        var data = await response.Content.ReadFromJsonAsync<JsonElement>();
+        if (!response.IsSuccessStatusCode)
+            Assert.False(string.IsNullOrWhiteSpace(data.GetProperty("message").GetString()));
+        return data;
+    }
+
+    private async Task<(Guid Id, string Header)> PairAsync(string name)
+    {
+        var data = await SendAsync("/api/pair", HttpStatusCode.OK,
+            content: JsonContent.Create(new { pairCode = _codes.Generate(), deviceName = name }));
+        return (data.GetProperty("deviceId").GetGuid(), "Bearer " + data.GetProperty("deviceToken").GetString());
+    }
+
+    private Task<JsonElement> PasteAsync(string? header, string id, string text, HttpStatusCode expected = HttpStatusCode.OK) =>
+        SendAsync("/api/paste", expected, header, JsonContent.Create(new { id, text }));
+
+    [Fact]
+    public async Task RootServesSelfContainedPageWithoutConsumingCode()
+    {
+        string code = _codes.Generate();
+        using var response = await _client.GetAsync("/?pair=" + code);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        string html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("<textarea", html);
+        Assert.Contains("<style>", html);
+        Assert.Contains("<script>", html);
+        Assert.DoesNotMatch(@"(?i)https?:|\b(?:src|href)\s*=|@import|url\(\s*['""/]+", html);
+        Assert.DoesNotContain(code, html);
+        Assert.True(_codes.TryConsume(code));
+    }
+
+    [Fact]
+    public async Task PairValidatesNameBeforeConsumptionAndNotifiesOnlyAfterRegistration()
+    {
+        var notifications = new List<Guid>();
+        _server.Paired += (_, _) => notifications.Add(_devices.GetDevices().Single().DeviceId);
+        string code = _codes.Generate();
+        await SendAsync("/api/pair", HttpStatusCode.BadRequest,
+            content: JsonContent.Create(new { pairCode = code, deviceName = " " }));
+        var request = new { pairCode = code, deviceName = "手机" };
+        var data = await SendAsync("/api/pair", HttpStatusCode.OK, content: JsonContent.Create(request));
+        Guid id = data.GetProperty("deviceId").GetGuid();
+        Assert.Equal(id, _devices.Authenticate(data.GetProperty("deviceToken").GetString()));
+        Assert.Equal("手机", Assert.Single(_devices.GetDevices()).DeviceName);
+        await SendAsync("/api/pair", HttpStatusCode.BadRequest, content: JsonContent.Create(request));
+        string expired = _codes.Generate();
+        _clock.Advance(TimeSpan.FromMinutes(3));
+        await SendAsync("/api/pair", HttpStatusCode.BadRequest,
+            content: JsonContent.Create(new { pairCode = expired, deviceName = "手机" }));
+        Assert.Equal(id, Assert.Single(notifications));
+        Assert.Single(_devices.GetDevices());
+    }
+
+    [Fact]
+    public async Task BothProtectedRoutesRequireOneValidBearerAndRespectRevocation()
+    {
+        var a = await PairAsync("A");
+        var b = await PairAsync("B");
+        string token = a.Header[7..];
+        foreach (string? invalid in new[] { null, token, "Basic " + token, "Bearer " + new string('0', 64), a.Header + ", " + b.Header })
+        {
+            await SendAsync("/api/status", HttpStatusCode.Unauthorized, invalid);
+            await PasteAsync(invalid, "1", "a", HttpStatusCode.Unauthorized);
+        }
+        _devices.Revoke(a.Id);
+        await SendAsync("/api/status", HttpStatusCode.Unauthorized, a.Header);
+        await PasteAsync(a.Header, "1", "a", HttpStatusCode.Unauthorized);
+        await SendAsync("/api/status", HttpStatusCode.OK, b.Header);
+        _devices.RevokeAll();
+        await SendAsync("/api/status", HttpStatusCode.Unauthorized, b.Header);
+        await PasteAsync(b.Header, "1", "b", HttpStatusCode.Unauthorized);
+        Assert.Empty(_bridge.Writes);
+    }
+
+    [Fact]
+    public async Task StatusAndPasteSharePauseStateAndAuthenticateBeforeReadingText()
+    {
+        var device = await PairAsync("Phone");
+        _paste.IsPaused = true;
+        var paused = await SendAsync("/api/status", HttpStatusCode.OK, device.Header);
+        Assert.True(paused.GetProperty("paused").GetBoolean());
+        await SendAsync("/api/paste", HttpStatusCode.Unauthorized, content: new StringContent("{", Encoding.UTF8, "application/json"));
+        await PasteAsync(device.Header, "1", "a", HttpStatusCode.Locked);
+        Assert.Empty(_bridge.Writes);
+        _paste.IsPaused = false;
+        var resumed = await SendAsync("/api/status", HttpStatusCode.OK, device.Header);
+        Assert.False(resumed.GetProperty("paused").GetBoolean());
+        await PasteAsync(device.Header, "1", "a");
+        Assert.Equal("a", Assert.Single(_bridge.Writes));
+    }
+
+    [Fact]
+    public async Task ConcurrentRetriesPasteOnceAndAnotherDeviceCanUseTheSameId()
+    {
+        var a = await PairAsync("A");
+        var b = await PairAsync("B");
+        var results = await Task.WhenAll(PasteAsync(a.Header, "1", "a\r\nb"), PasteAsync(a.Header, "1", "a\r\nb"));
+        var pasted = Assert.Single(results, data => data.GetProperty("status").GetString() == "pasted");
+        var duplicate = Assert.Single(results, data => data.GetProperty("status").GetString() == "duplicate");
+        Assert.Equal("已触发粘贴", pasted.GetProperty("message").GetString());
+        Assert.Equal("重复消息已忽略", duplicate.GetProperty("message").GetString());
+        _bridge.CanPaste = false;
+        var copied = await PasteAsync(b.Header, "1", "c");
+        Assert.Equal("copied_only", copied.GetProperty("status").GetString());
+        Assert.Equal("已复制，请手动粘贴", copied.GetProperty("message").GetString());
+        Assert.Equal(["a\nb", "c"], _bridge.Writes);
+        Assert.Equal(2, _bridge.Triggers);
+    }
+
+    [Fact]
+    public async Task InvalidJsonOrPayloadIsRejectedAndLimitAppliesToDecodedText()
+    {
+        var device = await PairAsync("Phone");
+        foreach (string json in new[] { "{", "null", "[]", "{}", "{\"id\":1,\"text\":true}" })
+            await SendAsync("/api/paste", HttpStatusCode.BadRequest, device.Header, new StringContent(json, Encoding.UTF8, "application/json"));
+        await PasteAsync(device.Header, " ", "a", HttpStatusCode.BadRequest);
+        await PasteAsync(device.Header, "1", "", HttpStatusCode.BadRequest);
+        await PasteAsync(device.Header, "1", "a\0b", HttpStatusCode.BadRequest);
+        string limit = new string('中', 21845) + "a";
+        await PasteAsync(device.Header, "1", limit + "x", HttpStatusCode.BadRequest);
+        Assert.Empty(_bridge.Writes);
+        await PasteAsync(device.Header, "1", limit);
+        Assert.Equal(limit, Assert.Single(_bridge.Writes));
+    }
+
+    [Fact]
+    public async Task ClipboardFailureReturns500WithoutTriggeringOrConsumingMessageId()
+    {
+        var device = await PairAsync("Phone");
+        _bridge.CanWrite = false;
+        await PasteAsync(device.Header, "1", "a", HttpStatusCode.InternalServerError);
+        Assert.Equal(0, _bridge.Triggers);
+        _bridge.CanWrite = true;
+        var retry = await PasteAsync(device.Header, "1", "a");
+        Assert.Equal("pasted", retry.GetProperty("status").GetString());
+        Assert.Equal(1, _bridge.Triggers);
+    }
+}

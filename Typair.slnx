@@ -7,5 +7,6 @@
   <Project Path="Typair.iOS/Typair.iOS.csproj">
     <Deploy />
   </Project>
+  <Project Path="Typair.Tests/Typair.Tests.csproj" />
   <Project Path="Typair/Typair.csproj" />
 </Solution>

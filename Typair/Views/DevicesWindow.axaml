@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Typair.ViewModels"
+        xmlns:models="using:Typair.Models"
+        x:Class="Typair.Views.DevicesWindow" x:DataType="vm:DevicesViewModel"
+        Title="Typair · 管理设备" Icon="/Assets/avalonia-logo.ico"
+        Width="460" Height="440" MinWidth="380" MinHeight="300"
+        WindowStartupLocation="CenterScreen" ShowActivated="False">
+    <Grid Margin="24" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="16">
+        <TextBlock Text="已配对设备" FontSize="22" FontWeight="SemiBold" />
+        <Grid Grid.Row="1">
+            <TextBlock Text="暂无已配对设备" IsVisible="{Binding !Devices.Count}"
+                       VerticalAlignment="Center" HorizontalAlignment="Center" />
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Devices}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="models:PairedDevice">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,8">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding LastUsedAt.LocalDateTime, StringFormat='最近使用：{0:yyyy-MM-dd HH:mm:ss}'}"
+                                               FontSize="13" Opacity="0.8" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="撤销" VerticalAlignment="Center"
+                                        Command="{Binding $parent[Window].DataContext.RevokeCommand}"
+                                        CommandParameter="{Binding DeviceId}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Grid>
+        <TextBlock Grid.Row="2" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   TextWrapping="Wrap" />
+        <Button Grid.Row="3" Content="撤销全部" HorizontalAlignment="Right" Command="{Binding RevokeAllCommand}"
+                IsEnabled="{Binding !!Devices.Count}" />
+    </Grid>
+</Window>
