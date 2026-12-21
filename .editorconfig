@@ -1,0 +1,22 @@
+root = true
+
+[*.cs]
+# File-scoped namespaces
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_diagnostic.IDE0161.severity = warning
+
+# Collection expressions
+dotnet_style_prefer_collection_expression = true:warning
+dotnet_diagnostic.IDE0300.severity = warning
+dotnet_diagnostic.IDE0301.severity = warning
+dotnet_diagnostic.IDE0302.severity = warning
+dotnet_diagnostic.IDE0303.severity = warning
+dotnet_diagnostic.IDE0304.severity = warning
+dotnet_diagnostic.IDE0305.severity = warning
+
+# Primary constructors
+csharp_style_prefer_primary_constructors = true:warning
+dotnet_diagnostic.IDE0290.severity = warning
+
+# CommunityToolkit.Mvvm: [ObservableProperty] on partial properties
+dotnet_diagnostic.MVVMTK0042.severity = warning

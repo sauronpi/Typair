@@ -1,0 +1,11 @@
+﻿<Solution>
+  <Project Path="Typair.Android/Typair.Android.csproj">
+    <Deploy />
+  </Project>
+  <Project Path="Typair.Browser/Typair.Browser.csproj" />
+  <Project Path="Typair.Desktop/Typair.Desktop.csproj" />
+  <Project Path="Typair.iOS/Typair.iOS.csproj">
+    <Deploy />
+  </Project>
+  <Project Path="Typair/Typair.csproj" />
+</Solution>
