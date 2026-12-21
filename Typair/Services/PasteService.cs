@@ -18,7 +18,7 @@ public sealed class PasteService(IPlatformBridge bridge, TimeProvider clock, Fun
         set => _paused = value;
     }
 
-    public async Task<PasteResult> PasteAsync(Guid deviceId, string? messageId, string? text)
+    public async Task<PasteResult> PasteAsync(Guid deviceId, string? messageId, string? text, bool submit = false)
     {
         if (IsPaused)
             return PasteResult.Paused;
@@ -38,20 +38,28 @@ public sealed class PasteService(IPlatformBridge bridge, TimeProvider clock, Fun
             if (!await bridge.TryWriteClipboardAsync(normalized).ConfigureAwait(false))
                 return PasteResult.ClipboardWriteFailed;
 
-            bool triggered = await bridge.TryTriggerPasteAsync().ConfigureAwait(false);
+            bool pasted = await bridge.TryTriggerPasteAsync().ConfigureAwait(false);
+            var result = pasted ? PasteResult.Pasted : PasteResult.CopiedOnly;
+            if (pasted && submit)
+            {
+                await DelayAsync(TimeSpan.FromMilliseconds(120)).ConfigureAwait(false);
+                if (await bridge.TryTriggerEnterAsync().ConfigureAwait(false))
+                    result = PasteResult.Submitted;
+            }
             if (_recent.Count == 100)
                 _recent.RemoveAt(0);
             _recent.Add((deviceId, messageId, clock.GetTimestamp()));
 
-            var cooldown = TimeSpan.FromMilliseconds(150);
-            await (delay?.Invoke(cooldown) ?? Task.Delay(cooldown, clock)).ConfigureAwait(false);
-            return triggered ? PasteResult.Pasted : PasteResult.CopiedOnly;
+            await DelayAsync(TimeSpan.FromMilliseconds(150)).ConfigureAwait(false);
+            return result;
         }
         finally
         {
             _channel.Release();
         }
     }
+
+    private Task DelayAsync(TimeSpan duration) => delay?.Invoke(duration) ?? Task.Delay(duration, clock);
 
     private bool IsDuplicate(Guid deviceId, string messageId)
     {

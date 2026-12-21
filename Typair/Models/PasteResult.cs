@@ -10,5 +10,6 @@ public enum PasteResult
     InvalidMessageId,
     EmptyText,
     TextTooLong,
-    InvalidControlCharacter
+    InvalidControlCharacter,
+    Submitted
 }

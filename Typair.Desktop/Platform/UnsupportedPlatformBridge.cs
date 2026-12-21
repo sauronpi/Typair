@@ -13,4 +13,6 @@ internal sealed class UnsupportedPlatformBridge : IPlatformBridge
     }
 
     public ValueTask<bool> TryTriggerPasteAsync() => ValueTask.FromResult(false);
+
+    public ValueTask<bool> TryTriggerEnterAsync() => ValueTask.FromResult(false);
 }

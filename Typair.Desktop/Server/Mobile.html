@@ -35,18 +35,26 @@
                max(.625rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left));
     }
     main > * { width: 100%; max-width: 42rem; margin: 0 auto; min-width: 0; }
-    header { display: flex; align-items: center; gap: .5rem; }
-    #connection { flex: 1; color: var(--accent); font-size: .9rem; overflow-wrap: anywhere; }
+    header { display: flex; align-items: center; gap: .375rem; white-space: nowrap; }
+    #connection { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--accent); font-size: .875rem; }
     #connection::before {
       content: ''; display: inline-block; width: .55rem; height: .55rem;
       margin-right: .4rem; border-radius: 50%; background: currentColor;
     }
     #connection[data-warning] { color: var(--warn); }
     button {
-      min-height: 46px; padding: .5rem .875rem; border: 1px solid var(--line);
+      flex: none; min-height: 46px; padding: .5rem .625rem; border: 1px solid var(--line);
       border-radius: .8rem; background: var(--card); color: inherit; font: inherit; font-weight: 600;
     }
-    #send { min-width: 6rem; border-color: transparent; background: var(--accent); color: var(--paper); }
+    #send { min-width: 4rem; border-color: transparent; background: var(--accent); color: var(--paper); }
+    #submit { border-color: var(--warn); color: var(--warn); }
+    @media (max-width: 400px) {
+      header { gap: .25rem; }
+      #connection { font-size: .8125rem; }
+      #connection::before { display: none; }
+      button { padding-inline: .375rem; font-size: .875rem; min-width: 46px; }
+      #send { min-width: 3.375rem; }
+    }
     button:disabled { opacity: .55; }
     #result { padding: .5rem .125rem; font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
     textarea {
@@ -63,6 +71,7 @@
       <span id="connection" role="status">正在连接…</span>
       <button id="clear" type="button" disabled>清空</button>
       <button id="send" type="button" disabled>发送</button>
+      <button id="submit" type="button" aria-label="发送并回车" title="发送并回车" disabled>发送并回车</button>
     </header>
     <p id="result" role="status">请先将电脑光标放在粘贴位置</p>
     <textarea id="text" aria-label="发送到电脑的文字" placeholder="在这里打字或用输入法语音输入…"></textarea>
@@ -86,6 +95,7 @@
     const clear = document.getElementById('clear');
     const text = document.getElementById('text');
     const send = document.getElementById('send');
+    const sendAndEnter = document.getElementById('submit');
     const result = document.getElementById('result');
     let token;
     let messageId;
@@ -94,7 +104,7 @@
     function updateButtons() {
       const empty = text.value.length === 0;
       clear.disabled = empty;
-      send.disabled = empty || !token || sending;
+      send.disabled = sendAndEnter.disabled = empty || !token || sending;
     }
 
     function clearDraft() {
@@ -143,7 +153,7 @@
           credential = localStorage.getItem('deviceToken');
         }
         if (!credential) {
-          showConnection('请扫描电脑上的配对码', true);
+          showConnection('请扫码配对', true);
           return;
         }
         const { paused } = await request('/api/status', null, credential);
@@ -162,20 +172,23 @@
       updateButtons();
     });
     clear.addEventListener('click', clearDraft);
-    send.addEventListener('click', async () => {
+    send.addEventListener('click', () => sendDraft(false));
+    sendAndEnter.addEventListener('click', () => sendDraft(true));
+
+    async function sendDraft(submit) {
       if (send.disabled) return;
       sending = true;
       updateButtons();
-      send.textContent = '发送中…';
+      result.textContent = '发送中…';
       const draft = text.value;
       try {
         // Reuse the same id after a lost response unless the user edits the draft.
         messageId ??= Array.from(crypto.getRandomValues(new Uint8Array(16)),
           byte => byte.toString(16).padStart(2, '0')).join('');
-        const data = await request('/api/paste', { id: messageId, text: draft });
+        const data = await request('/api/paste', { id: messageId, text: draft, submit });
         showConnection('已连接');
         result.textContent = data.message;
-        if ((data.status === 'pasted' || data.status === 'copied_only') && messageId && text.value === draft) {
+        if (['pasted', 'submitted', 'copied_only'].includes(data.status) && messageId && text.value === draft) {
           text.value = '';
         }
         messageId = null;
@@ -183,10 +196,9 @@
         result.textContent = error.message;
       } finally {
         sending = false;
-        send.textContent = '发送';
         updateButtons();
       }
-    });
+    }
     connect();
   </script>
 </body>

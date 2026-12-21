@@ -4,20 +4,29 @@
         x:Class="Typair.Views.PairingWindow" x:DataType="vm:PairingViewModel"
         Title="Typair · 配对" Icon="/Assets/avalonia-logo.ico" Width="400"
         SizeToContent="Height" CanResize="False" ShowActivated="False" WindowStartupLocation="CenterScreen">
-    <StackPanel Margin="24" Spacing="14">
-        <TextBlock Text="扫码配对" FontSize="22" FontWeight="SemiBold" />
-        <TextBlock Text="手机与电脑连接同一可信局域网后扫码。扫码即授权，请勿分享二维码。" TextWrapping="Wrap" />
-        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-            <TextBlock Text="网卡 IP" VerticalAlignment="Center" />
-            <ComboBox Grid.Column="1" ItemsSource="{Binding Addresses}" HorizontalAlignment="Stretch"
-                      SelectedItem="{Binding SelectedAddress, Mode=TwoWay}" AutomationProperties.Name="网卡 IP" />
-        </Grid>
-        <TextBlock Text="{Binding Address}" TextWrapping="Wrap" TextAlignment="Center" />
-        <Image x:Name="QrImage" Width="246" Height="246" HorizontalAlignment="Center"
-               RenderOptions.BitmapInterpolationMode="None" AutomationProperties.Name="配对二维码" />
-        <TextBlock Text="3 分钟内有效，过期请重新打开此窗口。" HorizontalAlignment="Center" FontSize="13" />
-        <Border Background="#18838EA0" Padding="12" CornerRadius="8">
-            <TextBlock Text="发送文字会覆盖电脑剪贴板。发送前请确认光标位置。" TextWrapping="Wrap" />
-        </Border>
-    </StackPanel>
+    <ScrollViewer>
+        <StackPanel Margin="20" Spacing="10">
+            <TextBlock Text="扫码配对" FontSize="22" FontWeight="SemiBold" />
+            <TextBlock Text="手机与电脑连接同一可信局域网后扫码。扫码即授权，请勿分享二维码。" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="10">
+                <TextBlock Text="网卡 IP" VerticalAlignment="Center" />
+                <ComboBox Grid.Column="1" Grid.ColumnSpan="2" ItemsSource="{Binding Addresses}" HorizontalAlignment="Stretch"
+                          SelectedItem="{Binding SelectedAddress, Mode=TwoWay}" AutomationProperties.Name="网卡 IP" />
+                <TextBlock Grid.Row="1" Text="端口" VerticalAlignment="Center" />
+                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PortText, Mode=TwoWay}" AutomationProperties.Name="端口"
+                         IsEnabled="{Binding !ApplyPortCommand.IsRunning}" />
+                <Button Grid.Row="1" Grid.Column="2" Content="应用" Command="{Binding ApplyPortCommand}" />
+            </Grid>
+            <TextBlock Text="修改端口后手机需重新扫码。" FontSize="13" />
+            <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Address}" TextWrapping="Wrap" TextAlignment="Center" />
+            <Image x:Name="QrImage" Width="246" Height="246" HorizontalAlignment="Center" IsVisible="False"
+                   RenderOptions.BitmapInterpolationMode="None" AutomationProperties.Name="配对二维码" />
+            <TextBlock IsVisible="{Binding #QrImage.IsVisible}" Text="3 分钟内有效，过期请重新打开此窗口。"
+                       HorizontalAlignment="Center" FontSize="13" />
+            <Border Background="#18838EA0" Padding="12" CornerRadius="8">
+                <TextBlock Text="发送文字会覆盖电脑剪贴板。发送前请确认光标位置。" TextWrapping="Wrap" />
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
 </Window>

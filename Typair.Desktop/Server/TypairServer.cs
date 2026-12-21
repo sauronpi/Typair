@@ -15,11 +15,11 @@ namespace Typair.Desktop.Server;
 public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, PasteService paste)
 {
     private sealed record PairRequest(string? PairCode, string? DeviceName);
-    private sealed record PasteRequest(string? Id, string? Text);
+    private sealed record PasteRequest(string? Id, string? Text, bool Submit = false);
 
     public event EventHandler? Paired;
 
-    public WebApplication Build(int port = 51900, IPAddress? address = null)
+    public WebApplication Build(int port = AppSettingsStore.DefaultPort, IPAddress? address = null)
     {
         using var page = new StreamReader(typeof(TypairServer).Assembly.GetManifestResourceStream("Typair.Mobile.html")!);
         string html = page.ReadToEnd();
@@ -84,9 +84,11 @@ public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, 
         if (body is null)
             return Error(400, "请发送有效的 JSON 对象");
 
-        var result = await paste.PasteAsync(deviceId, body.Id, body.Text);
+        var result = await paste.PasteAsync(deviceId, body.Id, body.Text, body.Submit);
         return result switch
         {
+            PasteResult.Submitted => Results.Ok(new { status = "submitted", message = "已触发粘贴并回车" }),
+            PasteResult.Pasted when body.Submit => Results.Ok(new { status = "pasted", message = "已触发粘贴，请核对结果，必要时手动按回车" }),
             PasteResult.Pasted => Results.Ok(new { status = "pasted", message = "已触发粘贴" }),
             PasteResult.CopiedOnly => Results.Ok(new { status = "copied_only", message = "已复制，请手动粘贴" }),
             PasteResult.Duplicate => Results.Ok(new { status = "duplicate", message = "重复消息已忽略" }),

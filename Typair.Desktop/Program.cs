@@ -1,12 +1,11 @@
 ﻿using System;
-using System.IO;
-using System.Linq;
 using System.Threading;
 using Avalonia;
 using Avalonia.Threading;
 using Typair.Desktop.Platform;
 using Typair.Desktop.Server;
 using Typair.Services;
+using Typair.ViewModels;
 using Typair.Views;
 
 namespace Typair.Desktop;
@@ -18,22 +17,21 @@ sealed class Program
     {
         var clock = TimeProvider.System;
         var codes = new PairingCodeService(clock);
-        string? dataDirectory = Environment.GetEnvironmentVariable("TYPAIR_DATA_DIR");
-        var devices = new DeviceStore(clock, string.IsNullOrWhiteSpace(dataDirectory)
-            ? null : Path.Combine(dataDirectory, "devices.json"));
+        var settings = new AppSettingsStore(Environment.GetEnvironmentVariable("TYPAIR_DATA_DIR"));
+        var devices = new DeviceStore(clock, settings.DevicesPath);
         IPlatformBridge bridge = OperatingSystem.IsWindows()
             ? new WindowsPlatformBridge(clock) : new UnsupportedPlatformBridge();
         using var paste = new PasteService(bridge, clock);
         var server = new TypairServer(codes, devices, paste);
-        string? configuredPort = Environment.GetEnvironmentVariable("TYPAIR_PORT");
-        using var host = string.IsNullOrWhiteSpace(configuredPort)
-            ? server.Build() : server.Build(ushort.Parse(configuredPort));
+        int port = settings.ResolvePort(Environment.GetEnvironmentVariable("TYPAIR_PORT"));
+        var host = new ServerController(server, settings);
 
         // Keep the desktop lifetime on the entry STA and stop HTTP before disposing the paste channel.
-        host.StartAsync().GetAwaiter().GetResult();
         try
         {
-            var tray = new TrayController(codes, devices, paste, new Uri(host.Urls.Single()).Port);
+            var error = host.StartAsync(port).GetAwaiter().GetResult();
+            var pairing = new PairingViewModel(codes, host.Port ?? port, error, host.ApplyAsync);
+            var tray = new TrayController(pairing, devices, paste);
             server.Paired += (_, _) => Dispatcher.UIThread.Post(tray.OnPaired);
             return BuildAvaloniaApp()
                 .AfterSetup(builder => tray.Attach(builder.Instance!))
@@ -44,7 +42,7 @@ sealed class Program
             codes.Cancel();
             // The Avalonia loop has ended and cannot run HTTP shutdown continuations.
             SynchronizationContext.SetSynchronizationContext(null);
-            host.StopAsync().GetAwaiter().GetResult();
+            host.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
     }
 

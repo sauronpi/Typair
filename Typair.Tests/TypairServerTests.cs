@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Time.Testing;
 using Typair.Desktop.Server;
 using Typair.Services;
+using Typair.ViewModels;
 
 namespace Typair.Tests;
 
@@ -17,6 +19,8 @@ public sealed class TypairServerTests : IAsyncLifetime
         public int Triggers { get; private set; }
         public bool CanWrite { get; set; } = true;
         public bool CanPaste { get; set; } = true;
+        public bool CanEnter { get; set; } = true;
+        public int Enters { get; private set; }
 
         public ValueTask<bool> TryWriteClipboardAsync(string normalizedText)
         {
@@ -28,6 +32,12 @@ public sealed class TypairServerTests : IAsyncLifetime
         {
             Triggers++;
             return ValueTask.FromResult(CanPaste);
+        }
+
+        public ValueTask<bool> TryTriggerEnterAsync()
+        {
+            Enters++;
+            return ValueTask.FromResult(CanEnter);
         }
     }
 
@@ -90,6 +100,90 @@ public sealed class TypairServerTests : IAsyncLifetime
 
     private Task<JsonElement> PasteAsync(string? header, string id, string text, HttpStatusCode expected = HttpStatusCode.OK) =>
         SendAsync("/api/paste", expected, header, JsonContent.Create(new { id, text }));
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private async Task AssertListeningAsync(int port)
+    {
+        using var response = await _client.GetAsync($"http://127.0.0.1:{port}/");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PairingRecoversFromStartupConflictAndSwitchesOnlyToAvailablePorts()
+    {
+        var settings = new AppSettingsStore(_directory.FullName);
+        await using var host = new ServerController(_server, settings, IPAddress.Loopback);
+        int occupied = _client.BaseAddress!.Port;
+        string? error = await host.StartAsync(occupied);
+        Assert.Contains("占用", error);
+        Assert.Null(host.Port);
+        var model = new PairingViewModel(_codes, occupied, error, host.ApplyAsync);
+        model.Open([IPAddress.Loopback]);
+        Assert.Null(model.CreateQrPng());
+        Assert.DoesNotContain("http", model.Address);
+        model.PortText = "0";
+        await model.ApplyPortCommand.ExecuteAsync(null);
+        Assert.True(model.HasError);
+        Assert.Null(host.Port);
+        Assert.False(File.Exists(settings.SettingsPath));
+
+        int first = FreePort();
+        model.PortText = first.ToString();
+        await model.ApplyPortCommand.ExecuteAsync(null);
+        Assert.Null(model.Error);
+        Assert.Equal(first, host.Port);
+        Assert.Equal($"http://127.0.0.1:{first}/", model.Address);
+        var qr = model.CreateQrPng();
+        Assert.NotNull(qr);
+        await AssertListeningAsync(first);
+
+        model.PortText = occupied.ToString();
+        await model.ApplyPortCommand.ExecuteAsync(null);
+        Assert.Contains("占用", model.Error);
+        Assert.Equal(first, host.Port);
+        Assert.Equal(first, settings.ResolvePort(null));
+        Assert.Equal(qr, model.CreateQrPng());
+        await AssertListeningAsync(first);
+
+        int second = FreePort();
+        model.PortText = second.ToString();
+        await model.ApplyPortCommand.ExecuteAsync(null);
+        Assert.Null(model.Error);
+        Assert.Equal(second, host.Port);
+        Assert.Equal(second, new AppSettingsStore(_directory.FullName).ResolvePort(null));
+        Assert.Equal($"http://127.0.0.1:{second}/", model.Address);
+        Assert.NotEqual(qr, model.CreateQrPng());
+        await AssertListeningAsync(second);
+        using var released = new TcpListener(IPAddress.Loopback, first);
+        released.Start();
+        model.Close();
+        Assert.Null(model.CreateQrPng());
+    }
+
+    [Fact]
+    public async Task FailedSaveReleasesCandidateAndPreservesDynamicListener()
+    {
+        var settings = new AppSettingsStore(_directory.FullName);
+        await using var host = new ServerController(_server, settings, IPAddress.Loopback);
+        Assert.Null(await host.StartAsync(0));
+        int original = Assert.IsType<int>(host.Port);
+        Assert.True(original > 0);
+        Assert.False(File.Exists(settings.SettingsPath));
+        Directory.CreateDirectory(settings.SettingsPath);
+        int candidate = FreePort();
+        Assert.Contains("无法保存", await host.ApplyAsync(candidate));
+        Assert.Equal(original, host.Port);
+        await AssertListeningAsync(original);
+        using var released = new TcpListener(IPAddress.Loopback, candidate);
+        released.Start();
+        Assert.Empty(_directory.GetFiles());
+    }
 
     [Fact]
     public async Task RootServesSelfContainedPageWithoutConsumingCode()
@@ -186,11 +280,54 @@ public sealed class TypairServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OnlyExplicitSubmitTriggersEnterAndRetriesNeverRepeatIt()
+    {
+        var device = await PairAsync("Phone");
+        var original = await PasteAsync(device.Header, "1", "a");
+        var plain = await SendAsync("/api/paste", HttpStatusCode.OK, device.Header,
+            JsonContent.Create(new { id = "2", text = "b", submit = false }));
+        foreach (var data in new[] { original, plain })
+        {
+            Assert.Equal("pasted", data.GetProperty("status").GetString());
+            Assert.Equal("已触发粘贴", data.GetProperty("message").GetString());
+        }
+        Assert.Equal(0, _bridge.Enters);
+
+        var body = new { id = "3", text = "c", submit = true };
+        var submitted = await SendAsync("/api/paste", HttpStatusCode.OK, device.Header, JsonContent.Create(body));
+        Assert.Equal("submitted", submitted.GetProperty("status").GetString());
+        Assert.Equal("已触发粘贴并回车", submitted.GetProperty("message").GetString());
+        var retry = await SendAsync("/api/paste", HttpStatusCode.OK, device.Header, JsonContent.Create(body));
+        Assert.Equal("duplicate", retry.GetProperty("status").GetString());
+        Assert.Equal("重复消息已忽略", retry.GetProperty("message").GetString());
+        Assert.Equal(1, _bridge.Enters);
+    }
+
+    [Fact]
+    public async Task SubmitPromptsForManualEnterOnlyAfterPaste()
+    {
+        var device = await PairAsync("Phone");
+        _bridge.CanEnter = false;
+        var pasted = await SendAsync("/api/paste", HttpStatusCode.OK, device.Header,
+            JsonContent.Create(new { id = "1", text = "a", submit = true }));
+        Assert.Equal("pasted", pasted.GetProperty("status").GetString());
+        Assert.Equal("已触发粘贴，请核对结果，必要时手动按回车", pasted.GetProperty("message").GetString());
+        _bridge.CanPaste = false;
+        var copied = await SendAsync("/api/paste", HttpStatusCode.OK, device.Header,
+            JsonContent.Create(new { id = "2", text = "b", submit = true }));
+        Assert.Equal("copied_only", copied.GetProperty("status").GetString());
+        Assert.Equal("已复制，请手动粘贴", copied.GetProperty("message").GetString());
+        Assert.Equal(1, _bridge.Enters);
+    }
+
+    [Fact]
     public async Task InvalidJsonOrPayloadIsRejectedAndLimitAppliesToDecodedText()
     {
         var device = await PairAsync("Phone");
         foreach (string json in new[] { "{", "null", "[]", "{}", "{\"id\":1,\"text\":true}" })
             await SendAsync("/api/paste", HttpStatusCode.BadRequest, device.Header, new StringContent(json, Encoding.UTF8, "application/json"));
+        await SendAsync("/api/paste", HttpStatusCode.BadRequest, device.Header,
+            JsonContent.Create(new { id = "1", text = "a", submit = "true" }));
         await PasteAsync(device.Header, " ", "a", HttpStatusCode.BadRequest);
         await PasteAsync(device.Header, "1", "", HttpStatusCode.BadRequest);
         await PasteAsync(device.Header, "1", "a\0b", HttpStatusCode.BadRequest);

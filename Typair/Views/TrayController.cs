@@ -3,13 +3,14 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using Typair.Services;
 using Typair.ViewModels;
 
 namespace Typair.Views;
 
-public sealed class TrayController(PairingCodeService codes, DeviceStore devices, PasteService paste, int port)
+public sealed class TrayController(PairingViewModel pairing, DeviceStore devices, PasteService paste)
 {
     private readonly DevicesViewModel _devices = new(devices);
     private PairingWindow? _pairingWindow;
@@ -40,6 +41,8 @@ public sealed class TrayController(PairingCodeService codes, DeviceStore devices
         var tray = new TrayIcon { Icon = new WindowIcon(icon), ToolTipText = "Typair", Menu = menu, IsVisible = true };
         TrayIcon.SetIcons(app, [tray]);
         lifetime.Exit += (_, _) => tray.Dispose();
+        if (pairing.Error is not null)
+            Dispatcher.UIThread.Post(OpenPairing);
     }
 
     public void OnPaired()
@@ -53,14 +56,12 @@ public sealed class TrayController(PairingCodeService codes, DeviceStore devices
     {
         if (_pairingWindow is null)
         {
-            var addresses = new LanAddressService().GetAddresses();
-            _pairingWindow = new PairingWindow
-            {
-                DataContext = new PairingViewModel(addresses, port, codes.Generate())
-            };
+            pairing.Open(new LanAddressService().GetAddresses());
+            _pairingWindow = new PairingWindow { DataContext = pairing };
             _pairingWindow.Closed += (_, _) =>
             {
-                codes.Cancel();
+                pairing.Close();
+                _pairingWindow.DataContext = null;
                 _pairingWindow = null;
             };
         }

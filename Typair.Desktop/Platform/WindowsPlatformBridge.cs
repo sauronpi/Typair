@@ -89,13 +89,15 @@ internal sealed class WindowsPlatformBridge(TimeProvider clock) : IPlatformBridg
 
     public ValueTask<bool> TryTriggerPasteAsync() => ValueTask.FromResult(CanInject() && SendPaste());
 
+    public ValueTask<bool> TryTriggerEnterAsync() => ValueTask.FromResult(CanInject() && SendEnter());
+
     private static bool CanInject()
     {
         nint foreground = GetForegroundWindow();
         if (foreground == 0 || GetWindowThreadProcessId(foreground, out uint pid) == 0)
             return false;
 
-        // UIPI allows only equal or lower integrity. Unknown permissions mean manual paste.
+        // UIPI allows only equal or lower integrity. Skip injection if either level is unknown.
         return GetIntegrityLevel(pid) is uint target &&
                GetIntegrityLevel((uint)Environment.ProcessId) is uint current && target <= current;
     }
@@ -139,14 +141,35 @@ internal sealed class WindowsPlatformBridge(TimeProvider clock) : IPlatformBridg
         }
     }
 
-    private static bool SendPaste()
+    private const ushort Control = 0x11;
+
+    private static bool KeysDown(ushort key)
     {
-        const ushort control = 0x11, shift = 0x10, alt = 0x12, leftWin = 0x5B, rightWin = 0x5C, v = 0x56;
-        if (GetAsyncKeyState(control) < 0 || GetAsyncKeyState(shift) < 0 || GetAsyncKeyState(alt) < 0 ||
-            GetAsyncKeyState(leftWin) < 0 || GetAsyncKeyState(rightWin) < 0 || GetAsyncKeyState(v) < 0)
+        const ushort shift = 0x10, alt = 0x12, leftWin = 0x5B, rightWin = 0x5C;
+        return GetAsyncKeyState(Control) < 0 || GetAsyncKeyState(shift) < 0 || GetAsyncKeyState(alt) < 0 ||
+               GetAsyncKeyState(leftWin) < 0 || GetAsyncKeyState(rightWin) < 0 || GetAsyncKeyState(key) < 0;
+    }
+
+    private static bool SendEnter()
+    {
+        const ushort enter = 0x0D;
+        if (KeysDown(enter))
             return false;
 
-        Input[] keys = [Key(control), Key(v), Key(v, up: true), Key(control, up: true)];
+        Input[] keys = [Key(enter), Key(enter, up: true)];
+        int size = Marshal.SizeOf<Input>();
+        uint sent = SendInput(2, keys, size);
+        // A delivered key-down can already submit the draft. Only retry the missing key-up.
+        return sent == 2 || (sent == 1 && SendInput(1, [keys[1]], size) == 1);
+    }
+
+    private static bool SendPaste()
+    {
+        const ushort v = 0x56;
+        if (KeysDown(v))
+            return false;
+
+        Input[] keys = [Key(Control), Key(v), Key(v, up: true), Key(Control, up: true)];
         int size = Marshal.SizeOf<Input>();
         uint sent = SendInput((uint)keys.Length, keys, size);
         if (sent == keys.Length)

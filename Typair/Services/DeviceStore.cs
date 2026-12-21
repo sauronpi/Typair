@@ -16,8 +16,9 @@ public sealed class DeviceStore(TimeProvider clock, string? filePath = null)
         DateTimeOffset LastUsedAt, byte[] DeviceTokenHash);
 
     private readonly Lock _gate = new();
-    private readonly string _path = Path.GetFullPath(filePath ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Typair", "devices.json"));
+    private readonly string _path = filePath is null
+        ? new AppSettingsStore(Environment.GetEnvironmentVariable("TYPAIR_DATA_DIR")).DevicesPath
+        : Path.GetFullPath(filePath);
 
     public (Guid DeviceId, string DeviceToken) Register(string deviceName)
     {
@@ -96,26 +97,5 @@ public sealed class DeviceStore(TimeProvider clock, string? filePath = null)
         }
     }
 
-    private void Write(List<StoredDevice> devices)
-    {
-        // Keep the temporary file on the same volume and publish only a complete JSON document.
-        var directory = Path.GetDirectoryName(_path)!;
-        Directory.CreateDirectory(directory);
-        var temp = Path.Combine(directory, Path.GetRandomFileName());
-        var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        try
-        {
-            using (file)
-            {
-                JsonSerializer.Serialize(file, devices, JsonSerializerOptions.Web);
-                file.Flush(flushToDisk: true);
-            }
-            File.Move(temp, _path, overwrite: true);
-        }
-        catch
-        {
-            File.Delete(temp);
-            throw;
-        }
-    }
+    private void Write(List<StoredDevice> devices) => AtomicJson.Write(_path, devices);
 }

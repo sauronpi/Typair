@@ -23,7 +23,7 @@ public partial class PairingWindow : Window
 
     private void OnAddressChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (sender is PairingViewModel model && e.PropertyName == nameof(PairingViewModel.SelectedAddress))
+        if (sender is PairingViewModel model && e.PropertyName == nameof(PairingViewModel.Address))
             RenderCode(model);
     }
 

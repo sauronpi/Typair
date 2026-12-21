@@ -10,6 +10,8 @@ public class PasteServiceTests
     {
         public List<string> Writes { get; } = [];
         public int Triggers { get; private set; }
+        public int Enters { get; private set; }
+        public bool CanEnter { get; set; } = true;
         public Task<bool> WriteResult { get; set; } = Task.FromResult(true);
         public Task<bool> TriggerResult { get; set; } = Task.FromResult(true);
 
@@ -23,6 +25,12 @@ public class PasteServiceTests
         {
             Triggers++;
             return new(TriggerResult);
+        }
+
+        public ValueTask<bool> TryTriggerEnterAsync()
+        {
+            Enters++;
+            return ValueTask.FromResult(CanEnter);
         }
     }
 
@@ -61,6 +69,73 @@ public class PasteServiceTests
         Assert.Equal(PasteResult.Duplicate, await service.PasteAsync(_device, "1", "a"));
         Assert.Equal(1, _bridge.Triggers);
         Assert.Equal(["a", "a"], _bridge.Writes);
+    }
+
+    [Fact]
+    public async Task SubmitHoldsChannelThroughEnterDelayAndCooldown()
+    {
+        var cooling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delays = new List<TimeSpan>();
+        using var service = new PasteService(_bridge, _clock, duration =>
+        {
+            delays.Add(duration);
+            if (delays.Count > 2)
+                return Task.CompletedTask;
+            var wait = Task.Delay(duration, _clock);
+            if (delays.Count == 2)
+                cooling.SetResult();
+            return wait;
+        });
+
+        var first = service.PasteAsync(_device, "1", "a", submit: true);
+        var other = service.PasteAsync(Guid.NewGuid(), "1", "b");
+        Assert.Equal(TimeSpan.FromMilliseconds(120), Assert.Single(delays));
+        Assert.Equal(1, _bridge.Triggers);
+        _clock.Advance(TimeSpan.FromMilliseconds(119));
+        Assert.Equal(0, _bridge.Enters);
+        Assert.Equal("a", Assert.Single(_bridge.Writes));
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        await cooling.Task;
+        Assert.Equal(1, _bridge.Enters);
+        Assert.Equal(TimeSpan.FromMilliseconds(150), delays[1]);
+        _clock.Advance(TimeSpan.FromMilliseconds(149));
+        Assert.False(first.IsCompleted);
+        Assert.False(other.IsCompleted);
+        Assert.Equal("a", Assert.Single(_bridge.Writes));
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(PasteResult.Submitted, await first);
+        Assert.Equal(PasteResult.Pasted, await other);
+        Assert.Equal(PasteResult.Duplicate, await service.PasteAsync(_device, "1", "a", submit: true));
+        Assert.Equal(["a", "b"], _bridge.Writes);
+        Assert.Equal(2, _bridge.Triggers);
+        Assert.Equal(1, _bridge.Enters);
+    }
+
+    [Fact]
+    public async Task SubmitSkipsEnterUnlessPasteTriggeredAndRemembersFailedEnter()
+    {
+        var delays = new List<TimeSpan>();
+        using var service = new PasteService(_bridge, _clock, duration =>
+        {
+            delays.Add(duration);
+            return Task.CompletedTask;
+        });
+        _bridge.WriteResult = Task.FromResult(false);
+        Assert.Equal(PasteResult.ClipboardWriteFailed, await service.PasteAsync(_device, "1", "a", submit: true));
+        Assert.Empty(delays);
+        Assert.Equal(0, _bridge.Triggers);
+        _bridge.WriteResult = Task.FromResult(true);
+        _bridge.TriggerResult = Task.FromResult(false);
+        Assert.Equal(PasteResult.CopiedOnly, await service.PasteAsync(_device, "1", "a", submit: true));
+        Assert.Equal(TimeSpan.FromMilliseconds(150), Assert.Single(delays));
+        Assert.Equal(0, _bridge.Enters);
+
+        _bridge.TriggerResult = Task.FromResult(true);
+        _bridge.CanEnter = false;
+        Assert.Equal(PasteResult.Pasted, await service.PasteAsync(_device, "2", "b", submit: true));
+        Assert.Equal(PasteResult.Duplicate, await service.PasteAsync(_device, "2", "b", submit: true));
+        Assert.Equal([150, 120, 150], delays.Select(d => d.Milliseconds));
+        Assert.Equal(1, _bridge.Enters);
     }
 
     [Fact]
