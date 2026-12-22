@@ -10,12 +10,15 @@
 
   <PropertyGroup>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../Typair/Assets/app-icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <EmbeddedResource Include="Server/Mobile.html" LogicalName="Typair.Mobile.html" />
+    <EmbeddedResource Include="../Typair.Browser/wwwroot/favicon.ico" LogicalName="Typair.favicon.ico" />
+    <EmbeddedResource Include="../Typair.iOS/Assets.xcassets/AppIcon.appiconset/AppIcon-60x60@3x.png" LogicalName="Typair.apple-touch-icon.png" />
   </ItemGroup>
 
   <ItemGroup>

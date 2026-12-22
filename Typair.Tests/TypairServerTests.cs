@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -44,7 +46,7 @@ public sealed class TypairServerTests : IAsyncLifetime
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
     private readonly FakeTimeProvider _clock = new();
     private readonly Bridge _bridge = new();
-    private readonly HttpClient _client = new(new HttpClientHandler { UseProxy = false });
+    private readonly HttpClient _client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
     private readonly PairingCodeService _codes;
     private readonly DeviceStore _devices;
     private readonly PasteService _paste;
@@ -185,6 +187,26 @@ public sealed class TypairServerTests : IAsyncLifetime
         Assert.Empty(_directory.GetFiles());
     }
 
+    private const string FaviconPath = "/favicon.ico";
+    private const string TouchIconPath = "/apple-touch-icon.png";
+
+    private static string CheckAndRemoveIconLinks(string html)
+    {
+        int head = html.IndexOf("<head>", StringComparison.Ordinal);
+        Assert.True(head >= 0);
+        foreach (string link in new[]
+        {
+            $"<link rel=\"icon\" href=\"{FaviconPath}\">",
+            $"<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"{TouchIconPath}\">"
+        })
+        {
+            int index = html.IndexOf(link, StringComparison.Ordinal);
+            Assert.InRange(index, head, html.IndexOf("</head>", StringComparison.Ordinal));
+            html = html.Remove(index, link.Length);
+        }
+        return html;
+    }
+
     [Fact]
     public async Task RootServesSelfContainedPageWithoutConsumingCode()
     {
@@ -196,9 +218,32 @@ public sealed class TypairServerTests : IAsyncLifetime
         Assert.Contains("<textarea", html);
         Assert.Contains("<style>", html);
         Assert.Contains("<script>", html);
-        Assert.DoesNotMatch(@"(?i)https?:|\b(?:src|href)\s*=|@import|url\(\s*['""/]+", html);
+        Assert.DoesNotMatch(@"(?i)https?:|\b(?:src|href)\s*=|@import|url\(\s*['""/]+", CheckAndRemoveIconLinks(html));
         Assert.DoesNotContain(code, html);
         Assert.True(_codes.TryConsume(code));
+    }
+
+    [Theory]
+    [InlineData(FaviconPath, "image/x-icon", "Typair.Browser/wwwroot/favicon.ico")]
+    [InlineData(TouchIconPath, "image/png", "Typair.iOS/Assets.xcassets/AppIcon.appiconset/AppIcon-60x60@3x.png")]
+    public async Task PageIconsAreServedAnonymouslyFromLightAssets(string path, string mediaType, string asset)
+    {
+        CheckAndRemoveIconLinks(await _client.GetStringAsync("/"));
+        using var response = await _client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(mediaType, response.Content.Headers.ContentType?.ToString());
+        byte[] bytes = await response.Content.ReadAsByteArrayAsync();
+        Assert.Equal(await File.ReadAllBytesAsync(AssetPath(asset)), bytes);
+        if (path == TouchIconPath)
+        {
+            Assert.True(bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }));
+            Assert.True(bytes.AsSpan(12, 4).SequenceEqual("IHDR"u8));
+            Assert.Equal(180, BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)));
+            Assert.Equal(180, BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20)));
+        }
+
+        static string AssetPath(string name, [CallerFilePath] string testFile = "") =>
+            Path.Combine(Path.GetDirectoryName(testFile)!, "..", name);
     }
 
     [Fact]

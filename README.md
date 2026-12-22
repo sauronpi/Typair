@@ -19,7 +19,7 @@ Typair 让手机成为电脑的无线文字输入端。用手机输入法说话�
 - [`Typair.Tests`](./Typair.Tests/Typair.Tests.csproj)（`net11.0`）：核心单元测试和 HTTP 集成测试，使用替身桥接，不启动桌面 UI。
 - `Typair.Android`、`Typair.iOS`、`Typair.Browser`：保留平台入口，当前均搁置。
 
-桌面端通过 ASP.NET Core / Kestrel 托管手机网页和四个 HTTP 接口。手机使用浏览器访问桌面端，不需要启动 `Typair.Browser`。
+桌面端通过 ASP.NET Core / Kestrel 提供手机网页、两项图标资源和三个 `/api/*` 接口。手机使用浏览器访问桌面端，不需要启动 `Typair.Browser`。图标来源、各平台接入方式与更新步骤见[应用图标与平台导出](./docs/app-icon.md)。
 
 ---
 

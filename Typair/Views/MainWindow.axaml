@@ -6,7 +6,7 @@
         xmlns:views="using:Typair.Views"
         mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
         x:Class="Typair.Views.MainWindow"
-        Icon="/Assets/avalonia-logo.ico"
+        Icon="/Assets/app-icon.ico"
         Title="Typair">
         <views:MainView />
 </Window>

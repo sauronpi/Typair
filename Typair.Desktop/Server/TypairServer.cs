@@ -21,7 +21,8 @@ public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, 
 
     public WebApplication Build(int port = AppSettingsStore.DefaultPort, IPAddress? address = null)
     {
-        using var page = new StreamReader(typeof(TypairServer).Assembly.GetManifestResourceStream("Typair.Mobile.html")!);
+        var assembly = typeof(TypairServer).Assembly;
+        using var page = new StreamReader(assembly.GetManifestResourceStream("Typair.Mobile.html")!);
         string html = page.ReadToEnd();
 
         // Use only the requested listener; default request logging would include the pairing URL.
@@ -35,6 +36,10 @@ public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, 
             await next(context);
         });
         app.MapGet("/", () => Results.Content(html, "text/html; charset=utf-8"));
+        app.MapGet("/favicon.ico", () => Results.Stream(
+            assembly.GetManifestResourceStream("Typair.favicon.ico")!, "image/x-icon"));
+        app.MapGet("/apple-touch-icon.png", () => Results.Stream(
+            assembly.GetManifestResourceStream("Typair.apple-touch-icon.png")!, "image/png"));
         app.MapPost("/api/pair", PairAsync);
         app.MapGet("/api/status", GetStatus);
         app.MapPost("/api/paste", PasteAsync);

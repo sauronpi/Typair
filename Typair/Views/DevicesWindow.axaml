@@ -3,7 +3,7 @@
         xmlns:vm="using:Typair.ViewModels"
         xmlns:models="using:Typair.Models"
         x:Class="Typair.Views.DevicesWindow" x:DataType="vm:DevicesViewModel"
-        Title="Typair · 管理设备" Icon="/Assets/avalonia-logo.ico"
+        Title="Typair · 管理设备" Icon="/Assets/app-icon.ico"
         Width="460" Height="440" MinWidth="380" MinHeight="300"
         WindowStartupLocation="CenterScreen" ShowActivated="False">
     <Grid Margin="24" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="16">

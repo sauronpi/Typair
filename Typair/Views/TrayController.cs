@@ -37,7 +37,7 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
                 new NativeMenuItem("退出") { Command = new RelayCommand(() => lifetime.Shutdown()) }
             }
         };
-        using var icon = AssetLoader.Open(new Uri("avares://Typair/Assets/avalonia-logo.ico"));
+        using var icon = AssetLoader.Open(new Uri("avares://Typair/Assets/app-icon.ico"));
         var tray = new TrayIcon { Icon = new WindowIcon(icon), ToolTipText = "Typair", Menu = menu, IsVisible = true };
         TrayIcon.SetIcons(app, [tray]);
         lifetime.Exit += (_, _) => tray.Dispose();

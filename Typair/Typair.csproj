@@ -6,7 +6,7 @@
   </PropertyGroup>
   
   <ItemGroup>
-    <AvaloniaResource Include="Assets\**" />
+    <AvaloniaResource Include="Assets/**" Exclude="Assets/**/.DS_Store" />
   </ItemGroup>
 
   <ItemGroup>
