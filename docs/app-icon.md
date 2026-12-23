@@ -62,7 +62,7 @@ Typair 使用 **Light** 作为桌面窗口、托盘、Windows EXE、手机网页
 
 ## 从源稿更新图标
 
-图标是随源码保存的静态文件，常规构建不会重新生成。首次在 Windows 上使用 Python 内联脚本生成，仓库没有一键导出脚本。以下命令只启动当时的 Python 环境，`--offline` 要求本机已缓存这两个包：
+图标是随源码保存的静态文件，常规构建不会重新生成。Round 版原样采用两份 SVG，保留方形满底和圆头线条，左下竖线直收，不再回钩。各档图标均用 Python 内联脚本从基准图导出，未单独绘制小尺寸版本。以下命令只启动本次导出所用的 Python 环境，`--offline` 要求本机已缓存这两个包：
 
 ```shell
 uv run --offline --no-project --with pillow==13.0.0 --with resvg-py==0.5.0 python -B
@@ -73,24 +73,24 @@ uv run --offline --no-project --with pillow==13.0.0 --with resvg-py==0.5.0 pytho
 3. 用 Python `struct` 分别封装桌面和 Browser ICO：小端目录头、每档的尺寸、字节数和偏移，随后写入对应 PNG。256 像素在 ICO 目录宽高字段中写为 0。
 4. ICNS 使用 `icns` 文件头和大端总长度。按点数从小到大，1×/2× 块类型依次为 `icp4`/`ic11`、`icp5`/`ic12`、`ic07`/`ic13`、`ic08`/`ic14`、`ic09`/`ic10`。每块写入类型、含块头的长度及 PNG 内容。
 5. 遍历 iOS `Contents.json` 的 `images`，按 `size` 乘 `scale` 得到像素尺寸，例如 `83.5 × 2 = 167`。对缩放结果执行 `convert("RGB")`，按 `filename` 保存，不加边框或异色底。手机网页无需另存副本。
-6. 用两份基准重排明暗背景预览板。检查小尺寸的双线、圆弧、回钩和四周留白，再核对二进制条目、iOS 清单并运行下节命令。
+6. 从 Light 和 Dark 基准分别用 LANCZOS 缩放出七档图像，按原布局更新明暗背景预览板。按原尺寸检查双线、右侧内外弧和四周留白，再核对二进制条目、iOS 清单并运行下节命令。
 
 ## 验证结果与限制
 
-本次图标接入在 Windows、.NET SDK 11.0.100 上验证。从仓库根目录执行的命令和结果如下：
+Round 版在 Windows、.NET SDK 11.0.100 上验证。从仓库根目录执行的命令和结果如下：
 
 | 命令 | 结果 |
 | --- | --- |
 | `dotnet build Typair.Desktop/Typair.Desktop.csproj` | Debug 构建成功，未见告警 |
 | `dotnet build Typair.Desktop/Typair.Desktop.csproj -c Release` | Release 构建成功，未见告警 |
-| `dotnet test Typair.Tests/Typair.Tests.csproj` | 52 通过，0 失败，0 跳过 |
-| `dotnet build Typair.Tests/Typair.Tests.csproj -c Release` | 构建成功，未见告警 |
-| `dotnet workload list` | 已安装工作负载列表为空 |
+| `dotnet test Typair.Tests/Typair.Tests.csproj --logger "console;verbosity=normal"` | 52 通过，0 失败，0 跳过，含两例匿名网页图标测试 |
 
-- **静态文件**：逐档解码两份 ICO 和 ICNS，核对 Android PNG、iOS 清单及全部 18 张 RGB PNG。平台图像与 Light 基准按相同尺寸缩放的像素一致。已直接查看两张基准图和预览板，未见裁切、错位、透明缺口或拉伸。
+- **静态文件**：两张 1024×1024 RGBA 基准与对应 SVG 重渲染结果逐像素一致，alpha 均为 255。逐档解码两份 ICO 和 ICNS，核对 Android PNG、iOS 清单及全部 18 张 RGB PNG，平台图像均与 Light 基准按相同尺寸缩放的像素一致。
+- **预览来源**：设计预览中的 28 个样本均与实际缩放结果有像素差异。[正式预览板](./../Typair/Assets/Icons/app-icon-preview.png)沿用原布局，只替换这 28 个样本。逐一裁取后均与对应基准的缩放结果一致，样本外像素未变。
+- **原尺寸观察**：明暗背景下两版均保留四周留白，未见缺笔或裁切。16 px 整体轮廓可辨，但双线和右弧内外线局部难以分开；24 px 双线可辨，弧间隙仍细；32 px 双线和内外弧较清晰。
 - **Windows EXE**：解析 Debug 和 Release 的 PE 资源，两者各有 1 个 `RT_GROUP_ICON` 和 7 个 `RT_ICON`，按组内 ID 取出的七档图像逐字节匹配源 ICO。未目视验证托盘或窗口标题栏的实际显示。
 - **手机网页**：[服务端集成测试](./../Typair.Tests/TypairServerTests.cs)核对页头链接，禁用重定向后匿名请求两项资源，均直接返回 200，响应类型分别为 `image/x-icon` 和 `image/png`，正文逐字节匹配源文件，主屏幕图标的 PNG 头标明尺寸为 180×180。未在手机上实测书签或添加到主屏幕的显示效果。
-- **其他平台**：Android、iOS、Browser 只核验了资源和配置，未构建、发布或运行，未用 Xcode `actool` 编译图标目录。macOS 只核验了 ICNS 文件，未验证 `.app` 打包或系统图标显示。
+- **其他平台**：本轮仅核验 Android、iOS、Browser 的静态图标资源及 iOS 清单，未构建、发布或运行这些工程，未用 Xcode `actool` 编译图标目录。macOS 只核验了 ICNS 文件，未验证 `.app` 打包或系统图标显示。
 
 ## 官方依据
 
