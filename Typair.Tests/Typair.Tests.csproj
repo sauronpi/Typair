@@ -5,6 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Opt in to a real macOS main thread; ordinary tests must not replace the clipboard. -->
+    <GenerateProgramFile Condition="'$(MacPlatformProbe)' == 'true'">false</GenerateProgramFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -13,6 +15,7 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <Using Include="Xunit" />
+    <Compile Remove="MacPlatformProbe.cs" Condition="'$(MacPlatformProbe)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup>

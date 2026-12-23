@@ -1,10 +1,10 @@
 # 应用图标与平台导出
 
-Typair 使用 **Light** 作为桌面窗口、托盘、Windows EXE、手机网页、Android、iOS 和 Browser 的统一图标。Dark 仅保留为设计变体，不随系统或应用主题切换。macOS 目前只提供 Light 版 ICNS，尚未打包成 `.app`。
+Typair 使用 **Light** 作为桌面窗口、Windows 托盘与 EXE、macOS 应用包、手机网页、Android、iOS 和 Browser 的图标来源。macOS 菜单栏单独使用从 Light 线条导出的透明模板，由系统适配明暗背景。Dark 仅保留为设计变体。
 
 ## 源稿与产物
 
-[图标目录](./../Typair/Assets/Icons/README.md)保存两份 2048×2048 的 SVG，`viewBox="0 0 512 512"`，均为无圆角、满画幅的不透明方图。[Light](./../Typair/Assets/Icons/app-icon-light.svg) 用 `#F7F5EF` 底和 `#202125` 线条，[Dark](./../Typair/Assets/Icons/app-icon-dark.svg) 用 `#1B1C20` 底和 `#F3F0E8` 线条。平台产物全部从 Light 基准图导出，只有预览板同时使用两版。
+[图标目录](./../Typair/Assets/Icons/README.md)保存两份 2048×2048 的 SVG，`viewBox="0 0 512 512"`，均为无圆角、满画幅的不透明方图。[Light](./../Typair/Assets/Icons/app-icon-light.svg) 用 `#F7F5EF` 底和 `#202125` 线条，[Dark](./../Typair/Assets/Icons/app-icon-dark.svg) 用 `#1B1C20` 底和 `#F3F0E8` 线条。常规平台图标从 Light 基准图导出，菜单栏模板直接取 Light SVG 的线条，只有预览板同时使用两版。
 
 下表的图标尺寸为正方形边长，单位为像素。点击文件名可直接查看仓库中的产物或清单。
 
@@ -16,18 +16,19 @@ Typair 使用 **Light** 作为桌面窗口、托盘、Windows EXE、手机网页
 | [favicon.ico](./../Typair.Browser/wwwroot/favicon.ico) | Browser 和手机网页共用，3 个 PNG 条目：16、32、48 |
 | [Icon.png](./../Typair.Android/Icon.png) | Android 启动器与启动页，512×512，RGBA |
 | [AppIcon.appiconset/Contents.json](./../Typair.iOS/Assets.xcassets/AppIcon.appiconset/Contents.json) | iPhone（8 项）、iPad（9 项）、`ios-marketing`（1 项）；18 张独立的 8 位 RGB PNG，无 alpha 通道 |
-| [app-icon.icns](./../Typair/Assets/Icons/app-icon.icns) | macOS 预生成文件；16、32、128、256、512 点各含 1× 和 2×，共 10 个 PNG 块，最大 1024×1024 |
+| [app-icon.icns](./../Typair/Assets/Icons/app-icon.icns) | macOS 应用包；16、32、128、256、512 点各含 1× 和 2×，共 10 个 PNG 块，最大 1024×1024 |
+| [tray-icon-macos-template.png](./../Typair/Assets/tray-icon-macos-template.png) | macOS 菜单栏；44×44 RGBA，黑色线条、透明背景，抗锯齿由 alpha 表达 |
 
 同一像素尺寸可对应不同的 iOS 设备和倍率。18 张图的实际边长有 13 种：20、29、40、58、60、76、80、87、120、152、167、180、1024。保留清单中的每个文件名，不要按像素尺寸去重。
 
 ## 平台如何使用图标
 
-### 桌面窗口、托盘与 Windows EXE
+### 桌面窗口、Windows 托盘与 EXE
 
 三条路径共用 `Typair/Assets/app-icon.ico`，不维护第二份 ICO：
 
 - [共享项目](./../Typair/Typair.csproj)通过 `AvaloniaResource` 包含 `Assets/**`，排除 `Assets/**/.DS_Store`。[主窗口](./../Typair/Views/MainWindow.axaml)、[配对窗口](./../Typair/Views/PairingWindow.axaml)和[设备管理窗口](./../Typair/Views/DevicesWindow.axaml)的 `Window.Icon` 均为 `/Assets/app-icon.ico`。
-- [TrayController.cs](./../Typair/Views/TrayController.cs) 用 `AssetLoader.Open` 打开 `avares://Typair/Assets/app-icon.ico`，构造 `WindowIcon` 交给 `TrayIcon.Icon`。
+- [TrayController.cs](./../Typair/Views/TrayController.cs) 在非 macOS 平台用 `AssetLoader.Open` 打开 `avares://Typair/Assets/app-icon.ico`，构造 `WindowIcon` 交给 `TrayIcon.Icon`。
 - [桌面项目](./../Typair.Desktop/Typair.Desktop.csproj)将 `ApplicationIcon` 指向 `../Typair/Assets/app-icon.ico`，由构建工具把图标嵌入 Windows EXE。窗口和托盘的运行时引用不能代替这一步。
 
 ### 手机网页与独立 Browser 工程
@@ -52,13 +53,11 @@ Typair 使用 **Light** 作为桌面窗口、托盘、Windows EXE、手机网页
 
 [iOS Info.plist](./../Typair.iOS/Info.plist) 的 `XSAppIconAssets` 指向 `Assets.xcassets/AppIcon.appiconset`。该目录的 `Contents.json` 指定每个槽位的设备、尺寸、倍率和文件名。
 
-### macOS：后续打包步骤
+### macOS：应用包与菜单栏
 
-仓库目前只有 [Windows 发布脚本](./../scripts/release-windows.ps1)。`Window.Icon` 不设置 macOS Dock 图标，ICNS 随共享资源嵌入也不等于完成 `.app` 接入。将来组装应用包时：
+[发布脚本](./../scripts/release-macos.sh)将 Light 版 ICNS 复制为 `Typair.app/Contents/Resources/app-icon.icns`，并把 `Contents/Info.plist` 中的 `CFBundleIconFile` 设为 `app-icon.icns`。该应用以 `LSUIElement = true` 常驻菜单栏，不在 Dock 显示图标。
 
-1. 将 `Typair/Assets/Icons/app-icon.icns` 复制到包内的 `Contents/Resources/app-icon.icns`。
-2. 在包内 `Contents/Info.plist` 的顶层字典中设置 `CFBundleIconFile`，字符串值为 `app-icon.icns`。
-3. 在 macOS 上检查打包后的 Finder 和 Dock 图标。以上步骤尚未执行。
+[TrayController](./../Typair/Views/TrayController.cs) 从共享资源加载 `avares://Typair/Assets/tray-icon-macos-template.png`，调用 `MacOSProperties.SetIsTemplateIcon(tray, true)`。系统根据透明度绘制轮廓，不能直接使用带不透明方底的 Light 图，也不需要切换到 Dark 图。
 
 ## 从源稿更新图标
 
@@ -75,9 +74,18 @@ uv run --offline --no-project --with pillow==13.0.0 --with resvg-py==0.5.0 pytho
 5. 遍历 iOS `Contents.json` 的 `images`，按 `size` 乘 `scale` 得到像素尺寸，例如 `83.5 × 2 = 167`。对缩放结果执行 `convert("RGB")`，按 `filename` 保存，不加边框或异色底。手机网页无需另存副本。
 6. 从 Light 和 Dark 基准分别用 LANCZOS 缩放出七档图像，按原布局更新明暗背景预览板。按原尺寸检查双线、右侧内外弧和四周留白，再核对二进制条目、iOS 清单并运行下节命令。
 
+### 单独更新 macOS 菜单栏模板
+
+修改 Light 的 `mark` 时，使用上面的 Python 环境，从仓库根目录按以下步骤更新。不要直接缩放带底色的 PNG。
+
+1. 读取 `Typair/Assets/Icons/app-icon-light.svg`，只在内存副本中移除 `<rect id="surface">`，保留 `<g id="mark">` 内四条路径及原描边宽度、端点、连接方式。将描边改为 `#000000`，填充仍为 `none`。
+2. 将副本根元素的 `viewBox` 设为 `39 48 440 440`，`width` 和 `height` 都设为 `352`。调用 `resvg_py.svg_to_bytes(svg_string=svg)`，其中 `svg` 是修改后的 SVG 字符串。不要仅在渲染时覆盖原 2048 的输出尺寸，以免边缘像素有舍入差异。
+3. 用 Pillow 从返回的 PNG 字节读取 RGBA 图像，执行 `resize((44, 44), Image.Resampling.BOX)`，保存到 `Typair/Assets/tray-icon-macos-template.png`。确认 RGB 全为 0、背景完全透明、笔画内部不透明、四边有留白。当前非透明包围盒为 `(3, 6, 41, 38)`，右、下边界不含。
+4. 运行 `dotnet build Typair/Typair.csproj`，再用 `dotnet run --project Typair.Desktop/Typair.Desktop.csproj` 检查浅、深菜单栏上的实际反色和轮廓。发布时重新运行 `./scripts/release-macos.sh`，不要直接替换已签名包内的文件。
+
 ## 验证结果与限制
 
-Round 版在 Windows、.NET SDK 11.0.100 上验证。从仓库根目录执行的命令和结果如下：
+以下是 Round 版在 Windows、.NET SDK 11.0.100 上的历史验证。从仓库根目录执行的命令和结果如下：
 
 | 命令 | 结果 |
 | --- | --- |
@@ -90,7 +98,8 @@ Round 版在 Windows、.NET SDK 11.0.100 上验证。从仓库根目录执行的
 - **原尺寸观察**：明暗背景下两版均保留四周留白，未见缺笔或裁切。16 px 整体轮廓可辨，但双线和右弧内外线局部难以分开；24 px 双线可辨，弧间隙仍细；32 px 双线和内外弧较清晰。
 - **Windows EXE**：解析 Debug 和 Release 的 PE 资源，两者各有 1 个 `RT_GROUP_ICON` 和 7 个 `RT_ICON`，按组内 ID 取出的七档图像逐字节匹配源 ICO。未目视验证托盘或窗口标题栏的实际显示。
 - **手机网页**：[服务端集成测试](./../Typair.Tests/TypairServerTests.cs)核对页头链接，禁用重定向后匿名请求两项资源，均直接返回 200，响应类型分别为 `image/x-icon` 和 `image/png`，正文逐字节匹配源文件，主屏幕图标的 PNG 头标明尺寸为 180×180。未在手机上实测书签或添加到主屏幕的显示效果。
-- **其他平台**：本轮仅核验 Android、iOS、Browser 的静态图标资源及 iOS 清单，未构建、发布或运行这些工程，未用 Xcode `actool` 编译图标目录。macOS 只核验了 ICNS 文件，未验证 `.app` 打包或系统图标显示。
+- **macOS**：模板按上节重绘后与仓库 PNG 逐像素一致；开发运行时已实测浅底暗线、深底亮线。已核对打包后的 ICNS 与源文件摘要一致，菜单栏有一个状态项、Dock 无应用图标；未据此认定 Finder 图标已目视验证。
+- **其他平台**：仅核验 Android、iOS、Browser 的静态图标资源及 iOS 清单，未构建、发布或运行这些工程，未用 Xcode `actool` 编译图标目录。
 
 ## 官方依据
 

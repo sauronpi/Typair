@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -8,9 +9,12 @@ using CommunityToolkit.Mvvm.Input;
 using Typair.Services;
 using Typair.ViewModels;
 
+[assembly: InternalsVisibleTo("Typair.Tests")]
+
 namespace Typair.Views;
 
-public sealed class TrayController(PairingViewModel pairing, DeviceStore devices, PasteService paste)
+public sealed class TrayController(PairingViewModel pairing, DeviceStore devices, PasteService paste,
+    IAccessibilityPermission? accessibility = null)
 {
     private readonly DevicesViewModel _devices = new(devices);
     private PairingWindow? _pairingWindow;
@@ -28,21 +32,44 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
         });
         var menu = new NativeMenu
         {
-            Items =
-            {
-                new NativeMenuItem("配对") { Command = new RelayCommand(OpenPairing) },
-                new NativeMenuItem("管理设备") { Command = new RelayCommand(OpenDevices) },
-                pause,
-                new NativeMenuItem("撤销全部配对") { Command = new RelayCommand(RevokeAll) },
-                new NativeMenuItem("退出") { Command = new RelayCommand(() => lifetime.Shutdown()) }
-            }
+            new NativeMenuItem("配对") { Command = new RelayCommand(OpenPairing) },
+            new NativeMenuItem("管理设备") { Command = new RelayCommand(OpenDevices) }
         };
-        using var icon = AssetLoader.Open(new Uri("avares://Typair/Assets/app-icon.ico"));
-        var tray = new TrayIcon { Icon = new WindowIcon(icon), ToolTipText = "Typair", Menu = menu, IsVisible = true };
+        bool isMac = OperatingSystem.IsMacOS();
+        if (isMac && accessibility is not null)
+            AddAccessibilityItem(menu, accessibility);
+        menu.Add(pause);
+        menu.Add(new NativeMenuItem("撤销全部配对") { Command = new RelayCommand(RevokeAll) });
+        menu.Add(new NativeMenuItem("退出") { Command = new RelayCommand(() => lifetime.Shutdown()) });
+
+        string asset = isMac ? "tray-icon-macos-template.png" : "app-icon.ico";
+        using var icon = AssetLoader.Open(new Uri($"avares://Typair/Assets/{asset}"));
+        var tray = new TrayIcon { ToolTipText = "Typair", Menu = menu };
+        if (isMac)
+            MacOSProperties.SetIsTemplateIcon(tray, true);
+        tray.Icon = new WindowIcon(icon);
+        tray.IsVisible = true;
         TrayIcon.SetIcons(app, [tray]);
         lifetime.Exit += (_, _) => tray.Dispose();
         if (pairing.Error is not null)
             Dispatcher.UIThread.Post(OpenPairing);
+    }
+
+    internal static void AddAccessibilityItem(NativeMenu menu, IAccessibilityPermission accessibility)
+    {
+        var permission = new NativeMenuItem("辅助功能：未授权，前往设置…");
+        permission.Command = new RelayCommand(() =>
+        {
+            if (!accessibility.HasAccess)
+                accessibility.RequestAccessAndOpenSettings();
+        });
+        menu.Add(permission);
+        menu.NeedsUpdate += (_, _) =>
+        {
+            bool ready = accessibility.HasAccess;
+            permission.Header = ready ? "辅助功能：已就绪" : "辅助功能：未授权，前往设置…";
+            permission.IsEnabled = !ready;
+        };
     }
 
     public void OnPaired()
@@ -65,8 +92,7 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
                 _pairingWindow = null;
             };
         }
-        _pairingWindow.WindowState = WindowState.Normal;
-        _pairingWindow.Show();
+        ShowWindow(_pairingWindow);
     }
 
     private void OpenDevices()
@@ -87,8 +113,17 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
             };
             _devicesWindow.Closed += (_, _) => _devicesWindow = null;
         }
-        _devicesWindow.WindowState = WindowState.Normal;
-        _devicesWindow.Show();
+        ShowWindow(_devicesWindow);
+    }
+
+    private static void ShowWindow(Window window)
+    {
+        window.WindowState = WindowState.Normal;
+        if (OperatingSystem.IsMacOS())
+            window.ShowActivated = true;
+        window.Show();
+        if (OperatingSystem.IsMacOS())
+            window.Activate();
     }
 
     private void RevokeAll()

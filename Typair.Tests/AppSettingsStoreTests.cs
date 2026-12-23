@@ -19,7 +19,9 @@ public sealed class AppSettingsStoreTests : IDisposable
         const string name = "Typair";
         const int port = 51900;
 #endif
-        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), name);
+        var local = OperatingSystem.IsMacOS()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", name)
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), name);
         var defaults = new AppSettingsStore(null);
         Assert.Equal(Path.Combine(local, "devices.json"), defaults.DevicesPath);
         Assert.Equal(Path.Combine(local, "settings.json"), defaults.SettingsPath);

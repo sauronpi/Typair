@@ -8,7 +8,7 @@ internal sealed class UnsupportedPlatformBridge : IPlatformBridge
 {
     public ValueTask<bool> TryWriteClipboardAsync(string normalizedText)
     {
-        Trace.TraceWarning("当前平台尚未实现剪贴板写入和自动粘贴，仅支持 Windows。");
+        Trace.TraceWarning("当前平台尚未实现剪贴板写入和自动粘贴，目前支持 Windows 和 macOS。");
         return ValueTask.FromResult(false);
     }
 

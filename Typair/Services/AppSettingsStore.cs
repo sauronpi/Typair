@@ -19,9 +19,19 @@ public sealed class AppSettingsStore
 
     public AppSettingsStore(string? dataDirectory)
     {
-        string directory = string.IsNullOrWhiteSpace(dataDirectory)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), DirectoryName)
-            : Path.GetFullPath(dataDirectory);
+        string directory;
+        if (string.IsNullOrWhiteSpace(dataDirectory))
+        {
+            // Keep the macOS Application Support path even before the directory exists.
+            var option = OperatingSystem.IsMacOS()
+                ? Environment.SpecialFolderOption.DoNotVerify
+                : Environment.SpecialFolderOption.None;
+            directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, option), DirectoryName);
+        }
+        else
+        {
+            directory = Path.GetFullPath(dataDirectory);
+        }
         DevicesPath = Path.Combine(directory, "devices.json");
         SettingsPath = Path.Combine(directory, "settings.json");
     }
