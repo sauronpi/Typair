@@ -6,16 +6,7 @@
         SizeToContent="Height" CanResize="False" ShowActivated="False" WindowStartupLocation="CenterScreen">
     <ScrollViewer>
         <StackPanel Margin="20" Spacing="10">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12">
-                <TextBlock Text="扫码配对" VerticalAlignment="Center" FontWeight="SemiBold" />
-                <ToggleSwitch IsChecked="{Binding IsQuickAccess, Mode=TwoWay}" OnContent="" OffContent=""
-                              AutomationProperties.Name="快速访问" />
-                <TextBlock Text="快速访问" VerticalAlignment="Center" FontWeight="SemiBold" />
-            </StackPanel>
-            <TextBlock IsVisible="{Binding !IsQuickAccess}" TextWrapping="Wrap"
-                       Text="请连接同一可信局域网。扫码即授权，请勿分享二维码或配对码。" />
-            <TextBlock IsVisible="{Binding IsQuickAccess}" TextWrapping="Wrap"
-                       Text="已配对手机扫码直达，不会授予新权限。" />
+            <TextBlock TextWrapping="Wrap" Text="请连接同一可信局域网。扫码即授权，请勿分享二维码或配对码。" />
             <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="10">
                 <TextBlock Text="网卡 IP" VerticalAlignment="Center" />
                 <ComboBox Grid.Column="1" Grid.ColumnSpan="2" ItemsSource="{Binding Addresses}" HorizontalAlignment="Stretch"

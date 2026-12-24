@@ -35,10 +35,6 @@ public partial class PairingViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(Address), nameof(HasAddress), nameof(QrUrl))]
     public partial IPAddress? SelectedAddress { get; set; }
 
-    [ObservableProperty]
-    public partial bool IsQuickAccess { get; set; }
-
-    partial void OnIsQuickAccessChanged(bool value) => RefreshCode();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPairingCode))]
@@ -64,10 +60,9 @@ public partial class PairingViewModel : ViewModelBase
         : SelectedAddress is null ? "未找到可用的 IPv4 地址，请联网后重新打开配对窗口。"
         : $"http://{SelectedAddress}:{_listeningPort}/";
 
-    public string? QrUrl => !HasAddress ? null : IsQuickAccess ? Address
-        : PairingCode is null ? null : $"{Address}?pair={PairingCode}";
+    public string? QrUrl => HasAddress && PairingCode is not null ? $"{Address}?pair={PairingCode}" : null;
 
-    public void Open(IReadOnlyList<IPAddress> addresses, bool quickAccess = false)
+    public void Open(IReadOnlyList<IPAddress> addresses)
     {
         Addresses = addresses;
         SelectedAddress = addresses.FirstOrDefault();
@@ -76,10 +71,7 @@ public partial class PairingViewModel : ViewModelBase
             PortText = port.ToString();
             Error = null;
         }
-        if (IsQuickAccess == quickAccess)
-            RefreshCode();
-        else
-            IsQuickAccess = quickAccess;
+        RefreshCode();
 
         try
         {
@@ -101,7 +93,7 @@ public partial class PairingViewModel : ViewModelBase
 
     private void RefreshCode()
     {
-        if (!IsQuickAccess && HasAddress)
+        if (HasAddress)
             PairingCode = _codes.Generate();
         else
         {
@@ -143,7 +135,7 @@ public partial class PairingViewModel : ViewModelBase
         if (port != _listeningPort)
         {
             _listeningPort = port;
-            // The window may have closed or switched modes while the old listener drained.
+            // The window may have closed while the old listener drained.
             RefreshCode();
             OnPropertyChanged(nameof(Address));
             OnPropertyChanged(nameof(HasAddress));

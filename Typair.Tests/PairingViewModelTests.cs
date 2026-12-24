@@ -27,73 +27,55 @@ public sealed class PairingViewModelTests : IDisposable
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_code")]
     private static extern ref string? ActiveCode(PairingCodeService service);
 
-    private void AssertQuickAccess(string address)
+    private void AssertPairing(string address, string code)
     {
-        Assert.True(_model.IsQuickAccess);
-        Assert.False(_model.HasPairingCode);
-        Assert.Null(_model.PairingCode);
-        Assert.Null(ActiveCode(_codes));
-        Assert.Equal(address, _model.Address);
-        Assert.Equal(address, _model.QrUrl);
-        Assert.Equal(PngByteQRCodeHelper.GetQRCode(address, QRCodeGenerator.ECCLevel.M, 8, true), _model.CreateQrPng());
-    }
-
-    [Fact]
-    public void QuickOpenAndModeChangesCancelCodesAndRedrawWithoutChangingAddress()
-    {
-        string previous = _codes.Generate();
-        _model.Open([IPAddress.Loopback], quickAccess: true);
-        Assert.False(_codes.TryConsume(previous));
-        const string address = "http://127.0.0.1:51900/";
-        AssertQuickAccess(address);
-
-        var rendered = new List<string?>();
-        _model.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(PairingViewModel.QrUrl))
-                rendered.Add(_model.QrUrl);
-        };
-        _model.IsQuickAccess = false;
-        string code = Assert.IsType<string>(_model.PairingCode);
-        Assert.Equal(32, code.Length);
         Assert.True(_model.HasPairingCode);
+        Assert.Equal(code, ActiveCode(_codes));
         Assert.Equal(address, _model.Address);
         string pairingUrl = address + "?pair=" + code;
         Assert.Equal(pairingUrl, _model.QrUrl);
         Assert.Equal(PngByteQRCodeHelper.GetQRCode(pairingUrl, QRCodeGenerator.ECCLevel.M, 8, true), _model.CreateQrPng());
-        _model.IsQuickAccess = true;
-        Assert.False(_codes.TryConsume(code));
-        AssertQuickAccess(address);
-        Assert.Equal([pairingUrl, address], rendered);
+    }
 
-        _model.IsQuickAccess = false;
-        Assert.NotEqual(code, _model.PairingCode);
-        Assert.True(_codes.TryConsume(_model.PairingCode));
+    [Fact]
+    public void OpenReplacesCodeAddressChangeRedrawsQrAndCloseCancelsCode()
+    {
+        string previous = _codes.Generate();
+        var second = IPAddress.Parse("192.168.1.20");
+        _model.Open([IPAddress.Loopback, second]);
+        Assert.False(_codes.TryConsume(previous));
+        string code = Assert.IsType<string>(_model.PairingCode);
+        Assert.Equal(32, code.Length);
+        AssertPairing("http://127.0.0.1:51900/", code);
+
+        Assert.PropertyChanged(_model, nameof(PairingViewModel.QrUrl), () => _model.SelectedAddress = second);
+        AssertPairing("http://192.168.1.20:51900/", code);
+
         _model.Close();
+        Assert.False(_codes.TryConsume(code));
+        Assert.False(_model.HasPairingCode);
+        Assert.Null(_model.PairingCode);
+        Assert.Null(_model.QrUrl);
         Assert.Null(_model.CreateQrPng());
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PortCompletionInQuickModeKeepsOnlyTheUpdatedBaseAddress(bool startInQuickMode)
+    [Fact]
+    public async Task PortCompletionWhileOpenReplacesCodeAndUpdatesAddressAndQr()
     {
-        var second = IPAddress.Parse("192.168.1.20");
-        _model.Open([IPAddress.Loopback, second], startInQuickMode);
-        string? old = _model.PairingCode;
+        _model.Open([IPAddress.Loopback]);
+        string old = Assert.IsType<string>(_model.PairingCode);
         _model.PortText = "52000";
         var change = _model.ApplyPortCommand.ExecuteAsync(null);
         Assert.False(change.IsCompleted);
-        _model.IsQuickAccess = true;
-        AssertQuickAccess("http://127.0.0.1:51900/");
+        AssertPairing("http://127.0.0.1:51900/", old);
+
         _apply.SetResult(null);
         await change;
-        AssertQuickAccess("http://127.0.0.1:52000/");
         Assert.False(_codes.TryConsume(old));
-        _model.SelectedAddress = second;
-        AssertQuickAccess("http://192.168.1.20:52000/");
-        _model.Close();
-        Assert.Null(_model.QrUrl);
+        string code = Assert.IsType<string>(_model.PairingCode);
+        Assert.NotEqual(old, code);
+        AssertPairing("http://127.0.0.1:52000/", code);
+        Assert.True(_codes.TryConsume(code));
     }
 
     [Fact]
@@ -115,21 +97,22 @@ public sealed class PairingViewModelTests : IDisposable
     public void AppliesNameImmediatelyAndClearsToDefaultWithoutChangingCode()
     {
         _model.Open([IPAddress.Loopback]);
-        string? code = _model.PairingCode;
+        string code = Assert.IsType<string>(_model.PairingCode);
         _model.DisplayName = "  工作电脑  ";
         _model.ApplyDisplayNameCommand.Execute(null);
         Assert.Null(_model.Error);
         Assert.Equal("工作电脑", _settings.ResolveHostName());
         Assert.Equal(code, _model.PairingCode);
         _model.Close();
-        _model.Open([IPAddress.Loopback], quickAccess: true);
+        _model.Open([IPAddress.Loopback]);
+        code = Assert.IsType<string>(_model.PairingCode);
         Assert.Equal("工作电脑", _model.DisplayName);
         _model.DisplayName = " ";
         _model.ApplyDisplayNameCommand.Execute(null);
         Assert.Null(_settings.ReadDisplayName());
         Assert.Equal("Office", _model.DefaultHostName);
         Assert.Equal(_model.DefaultHostName, _settings.ResolveHostName());
-        AssertQuickAccess("http://127.0.0.1:51900/");
+        Assert.Equal(code, _model.PairingCode);
     }
 
     [Fact]

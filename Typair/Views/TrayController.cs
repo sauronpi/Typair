@@ -31,7 +31,7 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
             pause.Header = paste.IsPaused ? "恢复接收" : "暂停接收";
         });
         var menu = new NativeMenu();
-        AddPairingItems(menu, OpenPairing);
+        AddPairingItem(menu, OpenPairing);
         menu.Add(new NativeMenuItem("管理设备") { Command = new RelayCommand(OpenDevices) });
         bool isMac = OperatingSystem.IsMacOS();
         if (isMac && accessibility is not null)
@@ -50,13 +50,12 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
         TrayIcon.SetIcons(app, [tray]);
         lifetime.Exit += (_, _) => tray.Dispose();
         if (pairing.Error is not null)
-            Dispatcher.UIThread.Post(() => OpenPairing(quickAccess: false));
+            Dispatcher.UIThread.Post(OpenPairing);
     }
 
-    internal static void AddPairingItems(NativeMenu menu, Action<bool> open)
+    internal static void AddPairingItem(NativeMenu menu, Action open)
     {
-        menu.Add(new NativeMenuItem("配对") { Command = new RelayCommand(() => open(false)) });
-        menu.Add(new NativeMenuItem("快速访问") { Command = new RelayCommand(() => open(true)) });
+        menu.Add(new NativeMenuItem("配对") { Command = new RelayCommand(open) });
     }
 
     internal static void AddAccessibilityItem(NativeMenu menu, IAccessibilityPermission accessibility)
@@ -83,17 +82,17 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
             _devices.Refresh();
     }
 
-    private void OpenPairing(bool quickAccess)
+    private void OpenPairing()
     {
         if (_pairingWindow is not null)
         {
-            pairing.IsQuickAccess = quickAccess;
+
             _pairingWindow.WindowState = WindowState.Normal;
             _pairingWindow.Activate();
             return;
         }
 
-        pairing.Open(new LanAddressService().GetAddresses(), quickAccess);
+        pairing.Open(new LanAddressService().GetAddresses());
         _pairingWindow = new PairingWindow { DataContext = pairing };
         _pairingWindow.Closed += (_, _) =>
         {
