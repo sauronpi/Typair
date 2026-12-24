@@ -8,6 +8,19 @@ namespace Typair.Tests;
 public sealed class TrayControllerTests
 {
     [Fact]
+    public void PairingAndQuickAccessMenuItemsRequestTheirOwnMode()
+    {
+        var menu = new NativeMenu();
+        var modes = new List<bool>();
+        TrayController.AddPairingItems(menu, modes.Add);
+        var items = menu.Items.Cast<NativeMenuItem>().ToArray();
+        Assert.Equal(["配对", "快速访问"], items.Select(item => item.Header));
+        foreach (var item in new[] { items[1], items[0], items[1] })
+            item.Command!.Execute(item.CommandParameter);
+        Assert.Equal([true, false, true], modes);
+    }
+
+    [Fact]
     public void SameMenuRefreshesAccessAndRequestsSettingsOnlyWhenDenied()
     {
         var access = new MutablePermission();

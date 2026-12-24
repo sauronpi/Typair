@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <title>Typair · 发送文字</title>
@@ -22,7 +23,11 @@
       --muted: #496176; --accent: #08685e; --warn: #ad4216;
       font: 16px/1.5 system-ui, sans-serif;
     }
+    :root[data-platform="windows"] { --accent: #005fb8; }
+    :root[data-platform="macos"] { --accent: #7436b5; }
     @media (prefers-color-scheme: dark) {
+      :root[data-platform="windows"] { --accent: #80c5ff; }
+      :root[data-platform="macos"] { --accent: #d1a6ff; }
       :root {
         --paper: #101921; --ink: #eef5fb; --card: #192731; --line: #405466;
         --muted: #afc5d4; --accent: #69dfc8; --warn: #ffac7b;
@@ -32,11 +37,19 @@
     body { margin: 0; overflow: hidden; background: var(--paper); color: var(--ink); }
     main {
       position: fixed; inset: 0 0 auto; height: 100vh; height: 100dvh;
-      display: grid; grid-template-rows: auto auto minmax(0, 1fr);
+      display: flex; flex-direction: column; overflow-y: auto;
       padding: max(.625rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right))
                max(.625rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left));
     }
-    main > * { width: 100%; max-width: 42rem; margin: 0 auto; min-width: 0; }
+    main > * { flex: none; width: 100%; max-width: 42rem; margin: 0 auto; min-width: 0; }
+    #host { display: flex; align-items: center; gap: .45rem; color: var(--accent); padding: .125rem 0 .625rem; }
+    #host svg { display: none; width: 1.3rem; height: 1.3rem; flex: none; fill: currentColor; }
+    #hostName { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #platform { flex: none; font-size: .875rem; }
+    #pairing:not([hidden]) { display: flex; gap: .5rem; padding-top: .5rem; }
+    #code { flex: 1; min-width: 0; background: var(--card); color: inherit; font: inherit; padding: .5rem;
+      border: 1px solid var(--line); border-radius: .8rem; outline-color: var(--accent); }
+    #pair { color: var(--accent); border-color: currentColor; }
     header { display: flex; align-items: center; gap: .375rem; white-space: nowrap; }
     #connection { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--accent); font-size: .875rem; }
     #connection::before {
@@ -60,7 +73,7 @@
     button:disabled { opacity: .55; }
     #result { padding: .5rem .125rem; font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
     textarea {
-      min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; resize: none;
+      flex: 1 0 4.5rem; overflow-y: auto; overscroll-behavior: contain; resize: none;
       border: 1px solid var(--line); border-radius: 1rem; padding: .875rem;
       font: inherit; font-size: 18px; line-height: 1.65;
       background: var(--card); color: inherit; outline-color: var(--accent);
@@ -69,12 +82,22 @@
 </head>
 <body>
   <main>
+    <div id="host">
+      <svg id="windows" aria-hidden="true" viewBox="0 0 24 24"><path d="M1 4l9-1v8H1zm11-1.3L23 1v10H12zM1 13h9v8l-9-1zm11 0h11v10l-11-1.7z"/></svg>
+      <svg id="macos" aria-hidden="true" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 3h16q1 0 1 1v13H3V4q0-1 1-1m1 2v10h14V5h-5v1h-4V5zM0 18h24q0 3-3 3H3q-3 0-3-3"/></svg>
+      <svg id="other" aria-hidden="true" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M1 3h22v15H13v2h4v2H7v-2h4v-2H1zm2 2v11h18V5z"/></svg>
+      <strong id="hostName"></strong><span id="platform"></span>
+    </div>
     <header>
       <span id="connection" role="status">正在连接…</span>
       <button id="clear" type="button" disabled>清空</button>
       <button id="send" type="button" disabled>发送</button>
       <button id="submit" type="button" aria-label="发送并回车" title="发送并回车" disabled>发送并回车</button>
     </header>
+    <form id="pairing" hidden>
+      <input id="code" aria-label="配对码或配对链接" placeholder="输入配对码或粘贴配对链接" autocomplete="off" spellcheck="false" required>
+      <button id="pair" type="submit">配对</button>
+    </form>
     <p id="result" role="status">请先将电脑光标放在粘贴位置</p>
     <textarea id="text" aria-label="发送到电脑的文字" placeholder="在这里打字或用输入法语音输入…"></textarea>
   </main>
@@ -92,6 +115,21 @@
       viewport.addEventListener('scroll', fitViewport);
       fitViewport();
     }
+
+    const pairing = document.getElementById('pairing');
+    const code = document.getElementById('code');
+    const pair = document.getElementById('pair');
+    const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    function showHost(hostName, platform) {
+      const label = { windows: 'Windows', macos: 'macOS', other: '其他平台' }[platform];
+      document.documentElement.dataset.platform = platform;
+      document.querySelectorAll('#host svg').forEach(icon => icon.style.display = icon.id === platform ? 'block' : 'none');
+      document.getElementById('hostName').textContent = hostName;
+      document.getElementById('platform').textContent = '· ' + label;
+      document.title = 'Typair · ' + hostName + ' · ' + label;
+      appleTitle.content = hostName;
+    }
+    showHost(appleTitle.content, document.documentElement.dataset.platform);
 
     const connection = document.getElementById('connection');
     const clear = document.getElementById('clear');
@@ -133,9 +171,10 @@
       if (response.status === 401) {
         token = null;
         updateButtons();
-        showConnection('请重新扫码配对', true);
+        pairing.hidden = false;
+        showConnection('未配对', true);
         localStorage.removeItem('deviceToken');
-        throw new Error('授权已失效，请重新扫码');
+        throw new Error('授权已失效，请重新扫码或输入配对码');
       }
       if (response.status === 423) showConnection('电脑已暂停接收', true);
       const data = await response.json();
@@ -143,31 +182,53 @@
       return data;
     }
 
-    async function connect() {
+    async function connect(pairCode) {
+      pair.disabled = true;
       try {
-        let credential;
+        let credential = localStorage.getItem('deviceToken');
         if (pairCode !== null) {
+          pairCode = pairCode.replace(/\s/g, '').toUpperCase();
+          if (!/^[0-9A-F]{32}$/.test(pairCode)) throw new Error('请输入 32 位十六进制配对码或完整配对链接');
           const deviceName = navigator.userAgentData?.platform || navigator.platform || '手机浏览器';
-          const device = await request('/api/pair', { pairCode, deviceName });
+          const device = await request('/api/pair', { pairCode, deviceName }, credential);
           credential = device.deviceToken;
           localStorage.setItem('deviceToken', credential);
-        } else {
-          credential = localStorage.getItem('deviceToken');
+          code.value = '';
         }
         if (!credential) {
-          showConnection('请扫码配对', true);
+          showConnection('未配对', true);
+          result.textContent = '请打开电脑端「配对」，扫码或在此输入配对码';
           return;
         }
-        const { paused } = await request('/api/status', null, credential);
+        const status = await request('/api/status', null, credential);
+        showHost(status.hostName, status.platform);
         token = credential;
-        showConnection(paused ? '电脑已暂停接收' : '已连接', paused);
+        showConnection(status.paused ? '电脑已暂停接收' : '已连接', status.paused);
+        result.textContent = '请先将电脑光标放在粘贴位置';
       } catch (error) {
-        if (!connection.hasAttribute('data-warning')) showConnection('未连接', true);
+        showConnection('未连接', true);
         result.textContent = error.message;
       } finally {
+        pairing.hidden = !!token;
+        pair.disabled = false;
         updateButtons();
       }
     }
+
+    pairing.addEventListener('submit', event => {
+      event.preventDefault();
+      if (pair.disabled) return;
+      let input = code.value.trim();
+      if (input.includes('://')) {
+        try {
+          input = new URL(input).searchParams.get('pair') ?? '';
+        } catch {
+          result.textContent = '配对链接格式不正确';
+          return;
+        }
+      }
+      connect(input);
+    });
 
     text.addEventListener('input', () => {
       messageId = null;
@@ -201,7 +262,7 @@
         updateButtons();
       }
     }
-    connect();
+    connect(pairCode);
   </script>
 </body>
 </html>

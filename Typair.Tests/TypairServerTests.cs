@@ -48,6 +48,7 @@ public sealed class TypairServerTests : IAsyncLifetime
     private readonly Bridge _bridge = new();
     private readonly HttpClient _client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
     private readonly PairingCodeService _codes;
+    private readonly AppSettingsStore _settings;
     private readonly DeviceStore _devices;
     private readonly PasteService _paste;
     private readonly TypairServer _server;
@@ -56,9 +57,10 @@ public sealed class TypairServerTests : IAsyncLifetime
     public TypairServerTests()
     {
         _codes = new PairingCodeService(_clock);
-        _devices = new DeviceStore(_clock, Path.Combine(_directory.FullName, "devices.json"));
+        _settings = new AppSettingsStore(_directory.FullName, "Office", "windows");
+        _devices = new DeviceStore(_clock, _settings.DevicesPath);
         _paste = new PasteService(_bridge, _clock, _ => Task.CompletedTask);
-        _server = new TypairServer(_codes, _devices, _paste);
+        _server = new TypairServer(_codes, _devices, _paste, _settings);
         _app = _server.Build(port: 0, address: IPAddress.Loopback);
     }
 
@@ -97,6 +99,7 @@ public sealed class TypairServerTests : IAsyncLifetime
     {
         var data = await SendAsync("/api/pair", HttpStatusCode.OK,
             content: JsonContent.Create(new { pairCode = _codes.Generate(), deviceName = name }));
+        Assert.False(data.GetProperty("reused").GetBoolean());
         return (data.GetProperty("deviceId").GetGuid(), "Bearer " + data.GetProperty("deviceToken").GetString());
     }
 
@@ -182,6 +185,10 @@ public sealed class TypairServerTests : IAsyncLifetime
         Assert.Contains("无法保存", await host.ApplyAsync(candidate));
         Assert.Equal(original, host.Port);
         await AssertListeningAsync(original);
+        string origin = $"http://127.0.0.1:{original}";
+        Assert.Contains("<title>Typair · Office · 发送文字</title>", await _client.GetStringAsync(origin + "/"));
+        var manifest = await _client.GetFromJsonAsync<JsonElement>(origin + ManifestPath);
+        Assert.Equal("Office", manifest.GetProperty("name").GetString());
         using var released = new TcpListener(IPAddress.Loopback, candidate);
         released.Start();
         Assert.Empty(_directory.GetFiles());
@@ -189,6 +196,7 @@ public sealed class TypairServerTests : IAsyncLifetime
 
     private const string FaviconPath = "/favicon.ico";
     private const string TouchIconPath = "/apple-touch-icon.png";
+    private const string ManifestPath = "/manifest.webmanifest";
 
     private static string CheckAndRemoveIconLinks(string html)
     {
@@ -218,9 +226,81 @@ public sealed class TypairServerTests : IAsyncLifetime
         Assert.Contains("<textarea", html);
         Assert.Contains("<style>", html);
         Assert.Contains("<script>", html);
-        Assert.DoesNotMatch(@"(?i)https?:|\b(?:src|href)\s*=|@import|url\(\s*['""/]+", CheckAndRemoveIconLinks(html));
+        string resources = CheckAndRemoveIconLinks(html).Replace($"<link rel=\"manifest\" href=\"{ManifestPath}\">", "");
+        Assert.DoesNotMatch(@"(?i)https?:|\b(?:src|href)\s*=|@import|url\(\s*['""/]+", resources);
         Assert.DoesNotContain(code, html);
         Assert.True(_codes.TryConsume(code));
+    }
+
+    [Fact]
+    public async Task AnonymousPageAndManifestAndProtectedStatusReflectNameChangesWithoutRestart()
+    {
+        var device = await PairAsync("private-device");
+        await PasteAsync(device.Header, "1", "private-clipboard");
+        string code = _codes.Generate();
+        await CheckIdentityAsync("Office");
+        const string alias = "电脑 </title><script>alert('x')</script> & \"Office\"";
+        _settings.SaveDisplayName(alias);
+        await CheckIdentityAsync(alias);
+        Assert.True(_codes.TryConsume(code));
+
+        async Task CheckIdentityAsync(string name)
+        {
+            using var page = await _client.GetAsync("/");
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            Assert.True(page.Headers.CacheControl?.NoStore);
+            string html = await page.Content.ReadAsStringAsync();
+            string encoded = WebUtility.HtmlEncode(name);
+            Assert.Contains("<html data-platform=\"windows\"", html);
+            Assert.Contains($"<title>Typair · {encoded} · 发送文字</title>", html);
+            Assert.Contains($"<meta name=\"apple-mobile-web-app-title\" content=\"{encoded}\">", html);
+            Assert.DoesNotContain("<script>alert(", html);
+
+            using var response = await _client.GetAsync(ManifestPath);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Equal("application/manifest+json; charset=utf-8", response.Content.Headers.ContentType?.ToString());
+            string json = await response.Content.ReadAsStringAsync();
+            var manifest = JsonSerializer.Deserialize<JsonElement>(json);
+            Assert.Equal(name, manifest.GetProperty("name").GetString());
+            Assert.Equal(name, manifest.GetProperty("short_name").GetString());
+            Assert.Equal("windows", manifest.GetProperty("platform").GetString());
+            Assert.Equal("#005FB8", manifest.GetProperty("theme_color").GetString());
+            Assert.Equal("/", manifest.GetProperty("start_url").GetString());
+            Assert.Equal("standalone", manifest.GetProperty("display").GetString());
+            Assert.Equal([TouchIconPath, FaviconPath], manifest.GetProperty("icons").EnumerateArray()
+                .Select(icon => icon.GetProperty("src").GetString()));
+            foreach (string value in new[] { device.Header[7..], device.Id.ToString(), "private-device", "private-clipboard", code })
+            {
+                Assert.DoesNotContain(value, html);
+                Assert.DoesNotContain(value, json);
+            }
+
+            var status = await SendAsync("/api/status", HttpStatusCode.OK, device.Header);
+            Assert.False(status.GetProperty("paused").GetBoolean());
+            Assert.Equal(name, status.GetProperty("hostName").GetString());
+            Assert.Equal("windows", status.GetProperty("platform").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData("macos", "#7436B5")]
+    [InlineData("other", "#08685E")]
+    public async Task InjectedPlatformControlsPageManifestAndStatus(string platform, string color)
+    {
+        var settings = new AppSettingsStore(_directory.FullName, "Office", platform);
+        var server = new TypairServer(_codes, _devices, _paste, settings);
+        await using var app = server.Build(0, IPAddress.Loopback);
+        await app.StartAsync();
+        string origin = Assert.Single(app.Urls);
+        Assert.Contains($"<html data-platform=\"{platform}\"", await _client.GetStringAsync(origin + "/"));
+        var manifest = await _client.GetFromJsonAsync<JsonElement>(origin + ManifestPath);
+        Assert.Equal(platform, manifest.GetProperty("platform").GetString());
+        Assert.Equal(color, manifest.GetProperty("theme_color").GetString());
+        var device = _devices.Register("Phone");
+        var status = await SendAsync(origin + "/api/status", HttpStatusCode.OK, "Bearer " + device.DeviceToken);
+        Assert.Equal(platform, status.GetProperty("platform").GetString());
+        await app.StopAsync();
     }
 
     [Theory]
@@ -266,6 +346,54 @@ public sealed class TypairServerTests : IAsyncLifetime
             content: JsonContent.Create(new { pairCode = expired, deviceName = "手机" }));
         Assert.Equal(id, Assert.Single(notifications));
         Assert.Single(_devices.GetDevices());
+    }
+
+    [Fact]
+    public async Task PairWithExistingBearerRequiresFreshCodeAndNotifiesAfterReuse()
+    {
+        var device = await PairAsync("Phone");
+        var notifications = new List<string>();
+        _server.Paired += (_, _) => notifications.Add(_devices.GetDevices().Single().DeviceName);
+        var before = Assert.Single(_devices.GetDevices());
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        string code = _codes.Generate();
+        await SendAsync("/api/pair", HttpStatusCode.BadRequest, device.Header,
+            JsonContent.Create(new { pairCode = code, deviceName = " " }));
+        await SendAsync("/api/pair", HttpStatusCode.BadRequest, device.Header,
+            JsonContent.Create(new { pairCode = "wrong", deviceName = "Unknown" }));
+        Assert.Equal(before, Assert.Single(_devices.GetDevices()));
+        Assert.Empty(notifications);
+
+        var request = new { pairCode = code, deviceName = "Tablet" };
+        var data = await SendAsync("/api/pair", HttpStatusCode.OK, device.Header, JsonContent.Create(request));
+        Assert.True(data.GetProperty("reused").GetBoolean());
+        Assert.Equal(device.Id, data.GetProperty("deviceId").GetGuid());
+        Assert.Equal(device.Header, "Bearer " + data.GetProperty("deviceToken").GetString());
+        await SendAsync("/api/pair", HttpStatusCode.BadRequest, device.Header, JsonContent.Create(request));
+        Assert.Equal("Tablet", Assert.Single(notifications));
+        Assert.Equal(_clock.GetUtcNow(), Assert.Single(_devices.GetDevices()).LastUsedAt);
+        await SendAsync("/api/status", HttpStatusCode.OK, device.Header);
+    }
+
+    [Fact]
+    public async Task RevokedBearerCanPairWithFreshCodeButCannotRecoverItsOldAccess()
+    {
+        var old = await PairAsync("Phone");
+        _devices.Revoke(old.Id);
+        int notifications = 0;
+        _server.Paired += (_, _) => notifications++;
+        var request = new { pairCode = _codes.Generate(), deviceName = "Phone" };
+        var data = await SendAsync("/api/pair", HttpStatusCode.OK, old.Header, JsonContent.Create(request));
+        Assert.False(data.GetProperty("reused").GetBoolean());
+        Guid id = data.GetProperty("deviceId").GetGuid();
+        Assert.NotEqual(old.Id, id);
+        Assert.Equal(id, Assert.Single(_devices.GetDevices()).DeviceId);
+        string header = "Bearer " + data.GetProperty("deviceToken").GetString();
+        Assert.NotEqual(old.Header, header);
+        await SendAsync("/api/status", HttpStatusCode.Unauthorized, old.Header);
+        await SendAsync("/api/status", HttpStatusCode.OK, header);
+        await SendAsync("/api/pair", HttpStatusCode.BadRequest, old.Header, JsonContent.Create(request));
+        Assert.Equal(1, notifications);
     }
 
     [Fact]

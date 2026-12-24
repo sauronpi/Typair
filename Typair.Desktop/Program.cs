@@ -26,7 +26,7 @@ sealed class Program
             : OperatingSystem.IsMacOS() ? new MacPlatformBridge(InvokeOnUiThreadAsync)
             : new UnsupportedPlatformBridge();
         using var paste = new PasteService(bridge, clock);
-        var server = new TypairServer(codes, devices, paste);
+        var server = new TypairServer(codes, devices, paste, settings);
         int port = settings.ResolvePort(Environment.GetEnvironmentVariable("TYPAIR_PORT"));
         var host = new ServerController(server, settings);
 
@@ -34,7 +34,7 @@ sealed class Program
         try
         {
             var error = host.StartAsync(port).GetAwaiter().GetResult();
-            var pairing = new PairingViewModel(codes, host.Port ?? port, error, host.ApplyAsync);
+            var pairing = new PairingViewModel(codes, host.Port ?? port, error, host.ApplyAsync, settings);
             var tray = new TrayController(pairing, devices, paste, bridge as IAccessibilityPermission);
             server.Paired += (_, _) => Dispatcher.UIThread.Post(tray.OnPaired);
             return BuildAvaloniaApp()

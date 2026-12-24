@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
@@ -14,13 +15,15 @@ public partial class PairingViewModel : ViewModelBase
 {
     private readonly PairingCodeService _codes;
     private readonly Func<int, Task<string?>> _apply;
+    private readonly AppSettingsStore _settings;
     private int? _listeningPort;
-    private string? _code;
 
-    public PairingViewModel(PairingCodeService codes, int port, string? error, Func<int, Task<string?>> apply)
+    public PairingViewModel(PairingCodeService codes, int port, string? error, Func<int, Task<string?>> apply,
+        AppSettingsStore? settings = null)
     {
         _codes = codes;
         _apply = apply;
+        _settings = settings ?? new AppSettingsStore(Environment.GetEnvironmentVariable("TYPAIR_DATA_DIR"));
         _listeningPort = error is null ? port : null;
         PortText = port.ToString();
         Error = error;
@@ -29,8 +32,24 @@ public partial class PairingViewModel : ViewModelBase
     public IReadOnlyList<IPAddress> Addresses { get; private set; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Address))]
+    [NotifyPropertyChangedFor(nameof(Address), nameof(HasAddress), nameof(QrUrl))]
     public partial IPAddress? SelectedAddress { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsQuickAccess { get; set; }
+
+    partial void OnIsQuickAccessChanged(bool value) => RefreshCode();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPairingCode))]
+    public partial string? PairingCode { get; private set; }
+
+    public bool HasPairingCode => PairingCode is not null;
+    public bool HasAddress => _listeningPort is not null && SelectedAddress is not null;
+    public string DefaultHostName => _settings.DefaultHostName;
+
+    [ObservableProperty]
+    public partial string? DisplayName { get; set; }
 
     [ObservableProperty]
     public partial string? PortText { get; set; }
@@ -45,7 +64,10 @@ public partial class PairingViewModel : ViewModelBase
         : SelectedAddress is null ? "未找到可用的 IPv4 地址，请联网后重新打开配对窗口。"
         : $"http://{SelectedAddress}:{_listeningPort}/";
 
-    public void Open(IReadOnlyList<IPAddress> addresses)
+    public string? QrUrl => !HasAddress ? null : IsQuickAccess ? Address
+        : PairingCode is null ? null : $"{Address}?pair={PairingCode}";
+
+    public void Open(IReadOnlyList<IPAddress> addresses, bool quickAccess = false)
     {
         Addresses = addresses;
         SelectedAddress = addresses.FirstOrDefault();
@@ -53,15 +75,55 @@ public partial class PairingViewModel : ViewModelBase
         {
             PortText = port.ToString();
             Error = null;
-            _code = _codes.Generate();
+        }
+        if (IsQuickAccess == quickAccess)
+            RefreshCode();
+        else
+            IsQuickAccess = quickAccess;
+
+        try
+        {
+            DisplayName = _settings.ReadDisplayName();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            DisplayName = null;
+            Error = "无法读取电脑名称，请检查设置文件及访问权限。";
         }
     }
 
     public void Close()
     {
-        _codes.Cancel();
-        _code = null;
         Addresses = [];
+        SelectedAddress = null;
+        RefreshCode();
+    }
+
+    private void RefreshCode()
+    {
+        if (!IsQuickAccess && HasAddress)
+            PairingCode = _codes.Generate();
+        else
+        {
+            _codes.Cancel();
+            PairingCode = null;
+        }
+        OnPropertyChanged(nameof(QrUrl));
+    }
+
+    [RelayCommand]
+    private void ApplyDisplayName()
+    {
+        try
+        {
+            _settings.SaveDisplayName(DisplayName);
+            DisplayName = DisplayName?.Trim();
+            Error = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Error = "无法保存电脑名称，请检查设置文件及访问权限。";
+        }
     }
 
     [RelayCommand]
@@ -81,13 +143,13 @@ public partial class PairingViewModel : ViewModelBase
         if (port != _listeningPort)
         {
             _listeningPort = port;
-            // The window can close while the old listener drains.
-            if (Addresses.Count > 0)
-                _code = _codes.Generate();
+            // The window may have closed or switched modes while the old listener drained.
+            RefreshCode();
             OnPropertyChanged(nameof(Address));
+            OnPropertyChanged(nameof(HasAddress));
         }
     }
 
-    public byte[]? CreateQrPng() => SelectedAddress is null || _code is null ? null :
-        PngByteQRCodeHelper.GetQRCode($"{Address}?pair={_code}", QRCodeGenerator.ECCLevel.M, 8, true);
+    public byte[]? CreateQrPng() => QrUrl is { } url
+        ? PngByteQRCodeHelper.GetQRCode(url, QRCodeGenerator.ECCLevel.M, 8, true) : null;
 }

@@ -35,8 +35,10 @@ public sealed class DeviceStore(TimeProvider clock, string? filePath = null)
         return (id, token);
     }
 
-    public Guid? Authenticate(string? deviceToken)
+    public Guid? Authenticate(string? deviceToken, string? deviceName = null)
     {
+        if (deviceName is not null)
+            ArgumentException.ThrowIfNullOrWhiteSpace(deviceName);
         if (deviceToken is not { Length: 64 })
             return null;
 
@@ -49,7 +51,7 @@ public sealed class DeviceStore(TimeProvider clock, string? filePath = null)
                 return null;
 
             var device = devices[index];
-            devices[index] = device with { LastUsedAt = clock.GetUtcNow() };
+            devices[index] = device with { DeviceName = deviceName ?? device.DeviceName, LastUsedAt = clock.GetUtcNow() };
             Write(devices);
             return device.DeviceId;
         }

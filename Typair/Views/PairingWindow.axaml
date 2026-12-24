@@ -2,13 +2,21 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Typair.ViewModels"
         x:Class="Typair.Views.PairingWindow" x:DataType="vm:PairingViewModel"
-        Title="Typair · 配对" Icon="/Assets/app-icon.ico" Width="400"
+        Title="Typair · 手机连接" Icon="/Assets/app-icon.ico" Width="432"
         SizeToContent="Height" CanResize="False" ShowActivated="False" WindowStartupLocation="CenterScreen">
     <ScrollViewer>
         <StackPanel Margin="20" Spacing="10">
-            <TextBlock Text="扫码配对" FontSize="22" FontWeight="SemiBold" />
-            <TextBlock Text="手机与电脑连接同一可信局域网后扫码。扫码即授权，请勿分享二维码。" TextWrapping="Wrap" />
-            <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="10">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12">
+                <TextBlock Text="扫码配对" VerticalAlignment="Center" FontWeight="SemiBold" />
+                <ToggleSwitch IsChecked="{Binding IsQuickAccess, Mode=TwoWay}" OnContent="" OffContent=""
+                              AutomationProperties.Name="快速访问" />
+                <TextBlock Text="快速访问" VerticalAlignment="Center" FontWeight="SemiBold" />
+            </StackPanel>
+            <TextBlock IsVisible="{Binding !IsQuickAccess}" TextWrapping="Wrap"
+                       Text="请连接同一可信局域网。扫码即授权，请勿分享二维码或配对码。" />
+            <TextBlock IsVisible="{Binding IsQuickAccess}" TextWrapping="Wrap"
+                       Text="已配对手机扫码直达，不会授予新权限。" />
+            <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="10">
                 <TextBlock Text="网卡 IP" VerticalAlignment="Center" />
                 <ComboBox Grid.Column="1" Grid.ColumnSpan="2" ItemsSource="{Binding Addresses}" HorizontalAlignment="Stretch"
                           SelectedItem="{Binding SelectedAddress, Mode=TwoWay}" AutomationProperties.Name="网卡 IP" />
@@ -16,14 +24,28 @@
                 <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PortText, Mode=TwoWay}" AutomationProperties.Name="端口"
                          IsEnabled="{Binding !ApplyPortCommand.IsRunning}" />
                 <Button Grid.Row="1" Grid.Column="2" Content="应用" Command="{Binding ApplyPortCommand}" />
+                <TextBlock Grid.Row="2" Text="电脑名称" VerticalAlignment="Center" />
+                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding DisplayName, Mode=TwoWay}"
+                         PlaceholderText="{Binding DefaultHostName}" AutomationProperties.Name="电脑名称" />
+                <Button Grid.Row="2" Grid.Column="2" Content="应用" Command="{Binding ApplyDisplayNameCommand}" />
             </Grid>
-            <TextBlock Text="修改端口后手机需重新扫码。" FontSize="13" />
+            <TextBlock Text="修改端口后手机需重新扫码。清空名称可恢复主机名。" FontSize="13" TextWrapping="Wrap" />
             <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" FontWeight="SemiBold" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding Address}" TextWrapping="Wrap" TextAlignment="Center" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Text="{Binding Address}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="复制网址" IsEnabled="{Binding HasAddress}" Click="CopyAddress" />
+            </Grid>
             <Image x:Name="QrImage" Width="246" Height="246" HorizontalAlignment="Center" IsVisible="False"
-                   RenderOptions.BitmapInterpolationMode="None" AutomationProperties.Name="配对二维码" />
-            <TextBlock IsVisible="{Binding #QrImage.IsVisible}" Text="3 分钟内有效，过期请重新打开此窗口。"
-                       HorizontalAlignment="Center" FontSize="13" />
+                   RenderOptions.BitmapInterpolationMode="None" AutomationProperties.Name="手机访问二维码" />
+            <StackPanel IsVisible="{Binding HasPairingCode}" Spacing="6">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Text="{Binding PairingCode}" TextWrapping="Wrap" FontFamily="Consolas, Menlo, monospace"
+                               FontSize="13" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="复制配对码" Click="CopyPairingCode" />
+                </Grid>
+                <TextBlock Text="3 分钟内有效，过期请重新打开此窗口。" HorizontalAlignment="Center" FontSize="13" />
+            </StackPanel>
+            <TextBlock x:Name="CopyFeedback" IsVisible="False" HorizontalAlignment="Center" FontSize="13" />
             <Border Background="#18838EA0" Padding="12" CornerRadius="8">
                 <TextBlock Text="发送文字会覆盖电脑剪贴板。发送前请确认光标位置。" TextWrapping="Wrap" />
             </Border>

@@ -46,6 +46,35 @@ public sealed class DeviceStoreTests : IDisposable
     }
 
     [Fact]
+    public void ReuseUpdatesOnlyNameAndLastUseAndKeepsOriginalCredential()
+    {
+        var store = new DeviceStore(_clock, FilePath);
+        var (id, token) = store.Register("Phone");
+        var original = Assert.Single(store.GetDevices());
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(id, store.Authenticate(token, "Tablet"));
+
+        var reopened = new DeviceStore(_clock, FilePath);
+        var updated = Assert.Single(reopened.GetDevices());
+        Assert.Equal(id, updated.DeviceId);
+        Assert.Equal(original.CreatedAt, updated.CreatedAt);
+        Assert.Equal(_clock.GetUtcNow(), updated.LastUsedAt);
+        Assert.Equal("Tablet", updated.DeviceName);
+        string json = File.ReadAllText(FilePath);
+        Assert.DoesNotContain(token, json);
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(SHA256.HashData(Encoding.UTF8.GetBytes(token)),
+            document.RootElement[0].GetProperty("deviceTokenHash").GetBytesFromBase64());
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Null(reopened.Authenticate(new string('x', token.Length), "Unknown"));
+        Assert.Throws<ArgumentException>(() => reopened.Authenticate(token, " "));
+        Assert.Equal(json, File.ReadAllText(FilePath));
+        Assert.Equal(id, reopened.Authenticate(token));
+        Assert.Equal("Tablet", Assert.Single(reopened.GetDevices()).DeviceName);
+    }
+
+    [Fact]
     public void RevocationSurvivesReloadAndTargetsDeviceIdRatherThanName()
     {
         var store = new DeviceStore(_clock, FilePath);

@@ -48,11 +48,90 @@ public sealed class AppSettingsStoreTests : IDisposable
         Assert.Equal(65535, json.RootElement.GetProperty("port").GetInt32());
     }
 
+    [Fact]
+    public void PortOnlySettingsUseSystemIdentityWithoutChangingFile()
+    {
+        var store = new AppSettingsStore(_directory.FullName);
+        const string json = """{"port": 51900}""";
+        File.WriteAllText(store.SettingsPath, json);
+
+        Assert.Equal(51900, store.ResolvePort(null));
+        Assert.Null(store.ReadDisplayName());
+        string machineName = Environment.MachineName.Trim();
+        Assert.Equal(machineName.Length == 0 ? "Typair" : machineName, store.ResolveHostName());
+        Assert.Equal(OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "other", store.Platform);
+        Assert.Equal(json, File.ReadAllText(store.SettingsPath));
+    }
+
+    [Theory]
+    [InlineData("  Office  ", "Office", "windows")]
+    [InlineData("Mac", "Mac", "macos")]
+    [InlineData(" \t", "Typair", "other")]
+    public void HostIdentityUsesInjectedDefaultsWithoutPersistingThem(string machineName, string expected, string platform)
+    {
+        var store = new AppSettingsStore(_directory.FullName, machineName, platform);
+        Assert.Equal(expected, store.DefaultHostName);
+        Assert.Equal(expected, store.ResolveHostName());
+        Assert.Equal(platform, store.Platform);
+        Assert.Empty(_directory.GetFiles());
+    }
+
+    [Fact]
+    public void UpdatingEitherSettingPreservesTheOtherAndClearingRestoresHostName()
+    {
+        var store = new AppSettingsStore(_directory.FullName, "  Office  ");
+        File.WriteAllText(store.SettingsPath, """{"port": 52000}""");
+        Assert.Equal(0, store.ResolvePort("0"));
+        store.SaveDisplayName("  工作电脑  ");
+        Assert.Equal(52000, store.ResolvePort(null));
+        Assert.Equal("工作电脑", store.ResolveHostName());
+
+        store.SavePort(52001);
+        var reopened = new AppSettingsStore(_directory.FullName, "Office");
+        Assert.Equal("工作电脑", reopened.ReadDisplayName());
+        using var saved = JsonDocument.Parse(File.ReadAllText(store.SettingsPath));
+        Assert.Equal(52001, saved.RootElement.GetProperty("port").GetInt32());
+        Assert.Equal("工作电脑", saved.RootElement.GetProperty("displayName").GetString());
+
+        reopened.SaveDisplayName(" \t ");
+        Assert.Null(store.ReadDisplayName());
+        Assert.Equal("Office", store.ResolveHostName());
+        Assert.Equal(52001, store.ResolvePort(null));
+        using var cleared = JsonDocument.Parse(File.ReadAllText(store.SettingsPath));
+        Assert.False(cleared.RootElement.TryGetProperty("displayName", out _));
+    }
+
+    [Fact]
+    public void SavingNameFirstDoesNotPersistDynamicPort()
+    {
+        var store = new AppSettingsStore(_directory.FullName);
+        Assert.Equal(0, store.ResolvePort("0"));
+        store.SaveDisplayName("Desk");
+        Assert.Equal(AppSettingsStore.DefaultPort, store.ResolvePort(null));
+        Assert.Equal("Desk", store.ResolveHostName());
+        using var saved = JsonDocument.Parse(File.ReadAllText(store.SettingsPath));
+        Assert.Equal(AppSettingsStore.DefaultPort, saved.RootElement.GetProperty("port").GetInt32());
+    }
+
     [Theory]
     [InlineData("{")]
     [InlineData("null")]
+    [InlineData("""{"port":"80","displayName":"Desk"}""")]
+    [InlineData("""{"port":52000,"displayName":123}""")]
+    public void UnreadableSettingsUseDefaultsAndRejectDestructiveUpdates(string json)
+    {
+        var store = new AppSettingsStore(_directory.FullName, "Office");
+        File.WriteAllText(store.SettingsPath, json);
+        Assert.Equal(AppSettingsStore.DefaultPort, store.ResolvePort(null));
+        Assert.Equal("Office", store.ResolveHostName());
+        Assert.Equal(json, File.ReadAllText(store.SettingsPath));
+        Assert.Throws<IOException>(() => store.SaveDisplayName("Desk"));
+        Assert.Throws<IOException>(() => store.SavePort(52001));
+        Assert.Equal(json, File.ReadAllText(store.SettingsPath));
+    }
+
+    [Theory]
     [InlineData("{}")]
-    [InlineData("{\"port\":\"80\"}")]
     [InlineData("{\"port\":0}")]
     [InlineData("{\"port\":-1}")]
     [InlineData("{\"port\":65536}")]

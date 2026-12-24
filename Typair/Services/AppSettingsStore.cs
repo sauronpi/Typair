@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace Typair.Services;
 
@@ -15,10 +16,23 @@ public sealed class AppSettingsStore
     private const string DirectoryName = "Typair";
 #endif
 
-    private sealed record Settings([property: JsonPropertyName("port")] int Port);
+    private sealed record Settings(
+        [property: JsonPropertyName("port")] int Port = DefaultPort,
+        [property: JsonPropertyName("displayName"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? DisplayName = null);
 
-    public AppSettingsStore(string? dataDirectory)
+    private readonly Lock _gate = new();
+
+    public AppSettingsStore(string? dataDirectory, string? machineName = null, string? platform = null)
     {
+        DefaultHostName = NormalizeName(machineName ?? Environment.MachineName) ?? "Typair";
+        Platform = platform switch
+        {
+            null => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "other",
+            "windows" or "macos" or "other" => platform,
+            _ => throw new ArgumentOutOfRangeException(nameof(platform))
+        };
+
         string directory;
         if (string.IsNullOrWhiteSpace(dataDirectory))
         {
@@ -38,6 +52,12 @@ public sealed class AppSettingsStore
 
     public string DevicesPath { get; }
     public string SettingsPath { get; }
+    public string DefaultHostName { get; }
+    public string Platform { get; }
+
+    public string? ReadDisplayName() => NormalizeName(Read().DisplayName);
+
+    public string ResolveHostName() => ReadDisplayName() ?? DefaultHostName;
 
     public int ResolvePort(string? environmentPort)
     {
@@ -45,22 +65,42 @@ public sealed class AppSettingsStore
         if (ushort.TryParse(environmentPort, out var port))
             return port;
 
-        try
-        {
-            using var file = new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            var settings = JsonSerializer.Deserialize<Settings>(file);
-            return settings is { Port: >= 1 and <= 65535 } ? settings.Port : DefaultPort;
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
-        {
-            return DefaultPort;
-        }
+        int savedPort = Read().Port;
+        return savedPort is >= 1 and <= 65535 ? savedPort : DefaultPort;
     }
 
     public void SavePort(int port)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
-        AtomicJson.Write(SettingsPath, new Settings(port));
+        lock (_gate)
+            AtomicJson.Write(SettingsPath, Read(forUpdate: true) with { Port = port });
+    }
+
+    public void SaveDisplayName(string? displayName)
+    {
+        lock (_gate)
+            AtomicJson.Write(SettingsPath, Read(forUpdate: true) with { DisplayName = NormalizeName(displayName) });
+    }
+
+    private static string? NormalizeName(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+
+    private Settings Read(bool forUpdate = false)
+    {
+        try
+        {
+            using var file = new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return JsonSerializer.Deserialize<Settings>(file) ?? throw new JsonException("Expected a settings object.");
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new Settings();
+        }
+        catch (JsonException ex)
+        {
+            if (forUpdate)
+                throw new IOException("Cannot safely update invalid settings.json.", ex);
+            return new Settings();
+        }
     }
 }

@@ -12,8 +12,10 @@ using Typair.Services;
 
 namespace Typair.Desktop.Server;
 
-public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, PasteService paste)
+public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, PasteService paste,
+    AppSettingsStore? settings = null)
 {
+    private readonly AppSettingsStore _settings = settings ?? new AppSettingsStore(Environment.GetEnvironmentVariable("TYPAIR_DATA_DIR"));
     private sealed record PairRequest(string? PairCode, string? DeviceName);
     private sealed record PasteRequest(string? Id, string? Text, bool Submit = false);
 
@@ -23,7 +25,7 @@ public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, 
     {
         var assembly = typeof(TypairServer).Assembly;
         using var page = new StreamReader(assembly.GetManifestResourceStream("Typair.Mobile.html")!);
-        string html = page.ReadToEnd();
+        string html = page.ReadToEnd().Replace("<html ", $"<html data-platform=\"{_settings.Platform}\" ");
 
         // Use only the requested listener; default request logging would include the pairing URL.
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
@@ -35,7 +37,14 @@ public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, 
             context.Response.Headers.CacheControl = "no-store";
             await next(context);
         });
-        app.MapGet("/", () => Results.Content(html, "text/html; charset=utf-8"));
+        app.MapGet("/", () =>
+        {
+            string name = WebUtility.HtmlEncode(ResolveHostName());
+            string rendered = html.Replace("<title>Typair",
+                $"<meta name=\"apple-mobile-web-app-title\" content=\"{name}\">\n  <title>Typair · {name}");
+            return Results.Content(rendered, "text/html; charset=utf-8");
+        });
+        app.MapGet("/manifest.webmanifest", GetManifest);
         app.MapGet("/favicon.ico", () => Results.Stream(
             assembly.GetManifestResourceStream("Typair.favicon.ico")!, "image/x-icon"));
         app.MapGet("/apple-touch-icon.png", () => Results.Stream(
@@ -46,6 +55,43 @@ public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, 
         return app;
     }
 
+    private string ResolveHostName()
+    {
+        try
+        {
+            return _settings.ResolveHostName();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A failed settings update must not take the active listener offline.
+            return _settings.DefaultHostName;
+        }
+    }
+
+    private IResult GetManifest()
+    {
+        string name = ResolveHostName();
+        return Results.Json(new
+        {
+            name,
+            short_name = name,
+            platform = _settings.Platform,
+            start_url = "/",
+            display = "standalone",
+            theme_color = _settings.Platform switch
+            {
+                "windows" => "#005FB8",
+                "macos" => "#7436B5",
+                _ => "#08685E"
+            },
+            icons = new[]
+            {
+                new { src = "/apple-touch-icon.png", sizes = "180x180", type = "image/png" },
+                new { src = "/favicon.ico", sizes = "16x16 32x32 48x48", type = "image/x-icon" }
+            }
+        }, contentType: "application/manifest+json; charset=utf-8");
+    }
+
     private async Task<IResult> PairAsync(HttpRequest request)
     {
         var body = await ReadBodyAsync<PairRequest>(request);
@@ -54,17 +100,19 @@ public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, 
         if (!codes.TryConsume(body.PairCode))
             return Error(400, "配对码无效或已过期，请重新扫码");
 
-        var (deviceId, deviceToken) = devices.Register(body.DeviceName);
+        string? token = BearerToken(request);
+        Guid? existingId = devices.Authenticate(token, body.DeviceName);
+        var (deviceId, deviceToken) = existingId is Guid id ? (id, token) : devices.Register(body.DeviceName);
         Paired?.Invoke(this, EventArgs.Empty);
-        return Results.Ok(new { deviceId, deviceToken });
+        return Results.Ok(new { deviceId, deviceToken, reused = existingId.HasValue });
     }
 
-    private Guid? Authenticate(HttpRequest request)
+    private static string? BearerToken(HttpRequest request)
     {
         const string prefix = "Bearer ";
         var values = request.Headers.Authorization;
         if (values.Count == 1 && values[0] is string header && header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            return devices.Authenticate(header[prefix.Length..]);
+            return header[prefix.Length..];
         return null;
     }
 
@@ -74,13 +122,13 @@ public sealed class TypairServer(PairingCodeService codes, DeviceStore devices, 
         return Error(401, "设备未配对或授权已失效，请重新扫码");
     }
 
-    private IResult GetStatus(HttpRequest request) => Authenticate(request) is null
+    private IResult GetStatus(HttpRequest request) => devices.Authenticate(BearerToken(request)) is null
         ? Unauthorized(request)
-        : Results.Ok(new { paused = paste.IsPaused });
+        : Results.Ok(new { paused = paste.IsPaused, hostName = ResolveHostName(), platform = _settings.Platform });
 
     private async Task<IResult> PasteAsync(HttpRequest request)
     {
-        if (Authenticate(request) is not Guid deviceId)
+        if (devices.Authenticate(BearerToken(request)) is not Guid deviceId)
             return Unauthorized(request);
         if (paste.IsPaused)
             return Paused();

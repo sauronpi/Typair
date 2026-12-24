@@ -30,11 +30,9 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
             paste.IsPaused = !paste.IsPaused;
             pause.Header = paste.IsPaused ? "恢复接收" : "暂停接收";
         });
-        var menu = new NativeMenu
-        {
-            new NativeMenuItem("配对") { Command = new RelayCommand(OpenPairing) },
-            new NativeMenuItem("管理设备") { Command = new RelayCommand(OpenDevices) }
-        };
+        var menu = new NativeMenu();
+        AddPairingItems(menu, OpenPairing);
+        menu.Add(new NativeMenuItem("管理设备") { Command = new RelayCommand(OpenDevices) });
         bool isMac = OperatingSystem.IsMacOS();
         if (isMac && accessibility is not null)
             AddAccessibilityItem(menu, accessibility);
@@ -52,7 +50,13 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
         TrayIcon.SetIcons(app, [tray]);
         lifetime.Exit += (_, _) => tray.Dispose();
         if (pairing.Error is not null)
-            Dispatcher.UIThread.Post(OpenPairing);
+            Dispatcher.UIThread.Post(() => OpenPairing(quickAccess: false));
+    }
+
+    internal static void AddPairingItems(NativeMenu menu, Action<bool> open)
+    {
+        menu.Add(new NativeMenuItem("配对") { Command = new RelayCommand(() => open(false)) });
+        menu.Add(new NativeMenuItem("快速访问") { Command = new RelayCommand(() => open(true)) });
     }
 
     internal static void AddAccessibilityItem(NativeMenu menu, IAccessibilityPermission accessibility)
@@ -79,19 +83,24 @@ public sealed class TrayController(PairingViewModel pairing, DeviceStore devices
             _devices.Refresh();
     }
 
-    private void OpenPairing()
+    private void OpenPairing(bool quickAccess)
     {
-        if (_pairingWindow is null)
+        if (_pairingWindow is not null)
         {
-            pairing.Open(new LanAddressService().GetAddresses());
-            _pairingWindow = new PairingWindow { DataContext = pairing };
-            _pairingWindow.Closed += (_, _) =>
-            {
-                pairing.Close();
-                _pairingWindow.DataContext = null;
-                _pairingWindow = null;
-            };
+            pairing.IsQuickAccess = quickAccess;
+            _pairingWindow.WindowState = WindowState.Normal;
+            _pairingWindow.Activate();
+            return;
         }
+
+        pairing.Open(new LanAddressService().GetAddresses(), quickAccess);
+        _pairingWindow = new PairingWindow { DataContext = pairing };
+        _pairingWindow.Closed += (_, _) =>
+        {
+            pairing.Close();
+            _pairingWindow.DataContext = null;
+            _pairingWindow = null;
+        };
         ShowWindow(_pairingWindow);
     }
 
